@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.39 · Søgning fra MediaSeed
+
+MediaSeed 0.1.48 kan bruge qBittorrents søgeplugins gennem den tilknyttede klient. Kræver en verificeret VPN-rute. Den godkendte liste over standardplugins er knyttet til en bestemt kildeversion. Eksisterende plugins og fravalg bevares ved opdatering.
+
 ## 0.2.30 - verify the Plex lease owner
 
 Plex forwarding checks its own lease helper instead of the torrent helper. A verified Plex-only lease can now be applied and advertised by Plex when torrent forwarding is absent. Stopped or stale Plex helpers remain unverified.

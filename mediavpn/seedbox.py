@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from fastapi import HTTPException
 
+from mediavpn.search import READS as SEARCH_READS, WRITES as SEARCH_WRITES, RPC as SEARCH_RPC, validate as validate_search
 from mediavpn.move_location import PREPARE_MOVE_CODE
 from mediavpn.transfer_settings import TransferSettings, FIELDS
 
@@ -24,11 +25,19 @@ CLIENT_NAME = "mediavpn-mediaseed-client"
 ALLOWED_READS = {"app/version", "app/preferences", "torrents/info", "torrents/categories", "transfer/info", "torrents/properties", "torrents/files", "torrents/trackers", "sync/torrentPeers", "rss/items", "rss/torrent"}
 ALLOWED_WRITES = {"torrents/setLocation", "torrents/add", "torrents/start", "torrents/stop", "torrents/recheck", "torrents/delete", "torrents/setShareLimits", "torrents/setFilePriority", "torrents/createCategory", "torrents/topPrio", "rss/addFeed", "rss/removeItem", "rss/refreshItem"}
 
-RPC_CODE = PREPARE_INCOMPLETE_CODE + PREPARE_MOVE_CODE + """
+ALLOWED_READS |= SEARCH_READS
+ALLOWED_WRITES |= SEARCH_WRITES
+
+RPC_CODE = PREPARE_INCOMPLETE_CODE + PREPARE_MOVE_CODE + SEARCH_RPC + """
 import base64,http.cookiejar,json,pathlib,re,sys,urllib.request,urllib.parse,urllib.error
 body=json.loads(base64.b64decode(sys.argv[1]))
 endpoint='http://127.0.0.1:8080/api/v2/'
-opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+search_request=body['path'].startswith('search/')
+cookies=http.cookiejar.MozillaCookieJar('/config/mediaseed-search.cookies') if search_request else http.cookiejar.CookieJar()
+if search_request:
+    try:cookies.load(ignore_discard=True,ignore_expires=True)
+    except (OSError,http.cookiejar.LoadError):pass
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(cookies))
 def send(path,data=None,content_type='application/x-www-form-urlencoded'):
     request=urllib.request.Request(endpoint+path,data=data,headers={'Referer':'http://127.0.0.1:8080','Content-Type':content_type})
     with opener.open(request,timeout=8) as response:
@@ -50,9 +59,17 @@ def transfer_info():
     return result
 try:
     password=pathlib.Path('/secrets/qbit-password').read_text().strip()
-    send('auth/login',urllib.parse.urlencode({'username':'mediaseed','password':password}).encode())
+    authenticated=False
+    if search_request and list(cookies):
+        try:send('app/version');authenticated=True
+        except urllib.error.HTTPError as error:
+            if error.code not in (401,403):raise
+    if not authenticated:send('auth/login',urllib.parse.urlencode({'username':'mediaseed','password':password}).encode())
+    if search_request:
+        import os
+        cookies.save(ignore_discard=True,ignore_expires=True);os.chmod(cookies.filename,0o600)
     payload=body.get('payload') or {}
-    if body['path']=='torrents/add':
+    if body['path']=='torrents/add' and payload.get('skip_checking')!='true':
         try:
             payload['downloadPath']=prepare_incomplete(payload['savepath'])
             payload['useDownloadPath']='true'
@@ -65,7 +82,9 @@ try:
         target=pathlib.Path(destination)
         if target.resolve()!=target:raise ValueError('Download directory contains symlinks')
     if body['path']=='torrents/setLocation':prepare_move(payload['hashes'],target,send)
-    if body['path']=='mediaseed/status':
+    if search_request:
+        result=native_search(body['path'],payload,send)
+    elif body['path']=='mediaseed/status':
         values={path:(transfer_info() if path=='transfer/info' else send(path+query)) for path,query in [('app/preferences',''),('torrents/info','?limit=500'),('transfer/info',''),('app/version','')]}
         result={'status':200,'body':base64.b64encode(json.dumps(values).encode()).decode()}
     elif body['path']=='rss/torrent':
@@ -569,9 +588,11 @@ class Seedbox:
             item_path = payload.get("path", payload.get("itemPath"))
             if item_path is not None and not re.fullmatch(r"MediaSeed-RSS-[a-f0-9]{24}", str(item_path)):
                 raise HTTPException(422, "Invalid RSS feed path")
-        if method == "POST":
+        if path.startswith("search/"):
+            validate_search(path, method, payload)
+        elif method == "POST":
             fields = {
-                "torrents/add": {"urls", "stopped", "paused", "savepath", "ratioLimit", "seedingTimeLimit", "shareLimitAction", "category", "tags", "downloadPath", "useDownloadPath", "autoTMM"},
+                "torrents/add": {"urls", "stopped", "paused", "savepath", "ratioLimit", "seedingTimeLimit", "shareLimitAction", "category", "tags", "downloadPath", "useDownloadPath", "autoTMM", "skip_checking"},
                 "torrents/start": {"hashes"}, "torrents/stop": {"hashes"},
                 "torrents/recheck": {"hashes"},
                 "torrents/setLocation": {"hashes", "location"},
@@ -610,11 +631,20 @@ class Seedbox:
                 if ".incomplete" in destination.split("/"):
                     raise HTTPException(422, "Choose the final download folder, not .incomplete")
                 staging = destination + "/.incomplete"
-                if (payload.get("downloadPath", staging) != staging
-                        or payload.get("useDownloadPath", "true") != "true"
-                        or payload.get("autoTMM", "false") != "false"):
-                    raise HTTPException(422, "Incomplete downloads must stay inside the final destination")
-                payload = {**payload, "downloadPath": staging, "useDownloadPath": "true", "autoTMM": "false"}
+                if payload.get("skip_checking", "false") not in {"true", "false"}:
+                    raise HTTPException(422, "Invalid verified seeding mode")
+                if payload.get("skip_checking") == "true":
+                    if not content or "urls" in payload or payload["stopped"] != "true":
+                        raise HTTPException(422, "Verified seeding requires a torrent file added stopped")
+                    if "downloadPath" in payload or payload.get("useDownloadPath", "false") != "false" or payload.get("autoTMM", "false") != "false":
+                        raise HTTPException(422, "Verified seeding must use the existing final files")
+                    payload = {**payload, "useDownloadPath": "false", "autoTMM": "false"}
+                else:
+                    if (payload.get("downloadPath", staging) != staging
+                            or payload.get("useDownloadPath", "true") != "true"
+                            or payload.get("autoTMM", "false") != "false"):
+                        raise HTTPException(422, "Incomplete downloads must stay inside the final destination")
+                    payload = {**payload, "downloadPath": staging, "useDownloadPath": "true", "autoTMM": "false"}
                 if content is None and not str(payload.get("urls", "")).startswith("magnet:?"):
                     raise HTTPException(422, "Expected a magnet or torrent file")
             if "ratioLimit" in payload:
@@ -625,7 +655,7 @@ class Seedbox:
                 except (ValueError, TypeError):
                     raise HTTPException(422, "Invalid seeding policy") from None
         with self.lock:
-            if method != "GET":
+            if method != "GET" and not path.startswith("search/"):
                 self.read_cache.clear()
                 self.status_snapshot = None
                 self.reconcile()
@@ -637,10 +667,10 @@ class Seedbox:
                 raise HTTPException(422, "Choose whether download files should be deleted")
             key = (path, json.dumps(payload, sort_keys=True))
             cached = self.read_cache.get(key) if method == "GET" else None
-            if cached and time.monotonic() - cached[0] < 7:
+            if cached and not path.startswith("search/") and time.monotonic() - cached[0] < 7:
                 return dict(cached[1])
             result = self.execute(self.child(), path, method, payload, content)
-            if method == "GET" and path != "rss/torrent":
+            if method == "GET" and path != "rss/torrent" and not path.startswith("search/"):
                 if len(self.read_cache) >= 64:
                     self.read_cache.clear()
                 self.read_cache[key] = (time.monotonic(), result)
