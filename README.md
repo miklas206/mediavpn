@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.40 · Tilføj fra søgeresultater
+
+MediaSeed kan åbne et søgeresultat, selv når qBittorrents plugin svarer med et magnetlink efter opslag på en detaljeside. Kontrollen af magnetens hash, søgningens ejer, den midlertidige torrentfil og den valgte VPN-rute gælder fortsat. Brugeren bekræfter altid tilføjelsen i MediaSeed.
+
 ## 0.2.39 · Søgning fra MediaSeed
 
 MediaSeed 0.1.48 kan bruge qBittorrents søgeplugins gennem den tilknyttede klient. Kræver en verificeret VPN-rute. Den godkendte liste over standardplugins er knyttet til en bestemt kildeversion. Eksisterende plugins og fravalg bevares ved opdatering.

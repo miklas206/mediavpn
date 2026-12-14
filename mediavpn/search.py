@@ -57,8 +57,18 @@ def native_search(path,payload,send):
         if len(rows)!=1:raise ValueError('Search result expired')
         row=rows[0];link=row.get('fileUrl','')
         public={'name':str(row.get('fileName',''))[:500],'siteUrl':str(row.get('siteUrl',''))[:500]}
-        if link.startswith('magnet:?') and len(link)<=8192:
-            return output({**public,'magnet':link})
+        def magnet_result(value):
+            if len(value)>8192 or any(ord(char)<32 for char in value):
+                raise ValueError('Invalid magnet length or control character')
+            parsed=urllib.parse.urlsplit(value)
+            topics=urllib.parse.parse_qs(parsed.query,keep_blank_values=True,max_num_fields=100).get('xt',[])
+            if parsed.fragment or not topics or not all(re.fullmatch(
+                    r'urn:btih:(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})|urn:btmh:1220[a-fA-F0-9]{64}',topic)
+                    for topic in topics):
+                raise ValueError('Invalid magnet topic')
+            return output({**public,'magnet':value})
+        if isinstance(link,str) and link.startswith('magnet:?'):
+            return magnet_result(link)
         plugin=row.get('engineName','')
         if not re.fullmatch(r'[A-Za-z0-9_]{1,80}',plugin):raise ValueError('Invalid engine')
         roots=[pathlib.Path('/config/qBittorrent/nova3'),pathlib.Path('/config/qBittorrent/data/nova3'),pathlib.Path('/config/.local/share/qBittorrent/nova3')]
@@ -66,11 +76,15 @@ def native_search(path,payload,send):
         if root is None:raise ValueError('Nova downloader unavailable')
         if not isinstance(link,str) or not 1<=len(link)<=8192:raise ValueError('Invalid link')
         with tempfile.TemporaryDirectory(prefix='mediaseed-search-') as temporary:
-            result=subprocess.run([sys.executable,str(root/'nova2dl.py'),plugin,link],capture_output=True,text=True,timeout=20,cwd=temporary,
+            result=subprocess.run([sys.executable,'-I','-B','-X','utf8',str(root/'nova2dl.py'),plugin,link],capture_output=True,text=True,timeout=20,cwd=temporary,
                 env={**os.environ,'TMPDIR':temporary,'TMP':temporary,'TEMP':temporary})
             if result.returncode or len(result.stdout)>32768:raise ValueError('Plugin could not resolve torrent')
-            filename=pathlib.Path(result.stdout.strip().split(' ',1)[0]).resolve()
-            if not filename.is_relative_to(pathlib.Path(temporary)) or not filename.is_file():raise ValueError('Invalid torrent path')
+            # Nova prints a magnet OR a temporary filename followed by the source URL.
+            target=result.stdout.strip().partition(' ')[0]
+            if target.startswith('magnet:?'):
+                return magnet_result(target)
+            filename=pathlib.Path(target).resolve()
+            if not filename.is_relative_to(pathlib.Path(temporary).resolve()) or not filename.is_file():raise ValueError('Invalid torrent path')
             with filename.open('rb') as f:raw=f.read(4*1024*1024+1)
             if len(raw)>4*1024*1024 or not raw.startswith(b'd') or not raw.endswith(b'e'):raise ValueError('Invalid torrent file')
             return output({**public,'base64':base64.b64encode(raw).decode()})

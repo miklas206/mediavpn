@@ -74,3 +74,57 @@ def test_native_jobs_keep_their_qbit_session_across_rpc_processes(tmp_path):
         assert state['logins']==1
         assert cookie.stat().st_mode & 0o777 == 0o600
     finally:server.shutdown();server.server_close()
+
+
+def run_nova_fixture(tmp_path, source, offset=13):
+    """Run a local Nova-style plugin in a real subprocess. No network or client."""
+    root = tmp_path / 'nova3'
+    (root / 'engines').mkdir(parents=True, exist_ok=True)
+    (root / 'engines/synthetic.py').write_text('# test fixture')
+    (root / 'nova2dl.py').write_text(source)
+    namespace = {}
+    exec(RPC.replace('/config/qBittorrent/nova3', str(root)), namespace)
+
+    def send(path):
+        assert path == f'search/results?id=42&offset={offset}&limit=1'
+        result = {'results': [{'engineName': 'synthetic', 'fileName': 'Open Movie',
+                               'fileUrl': 'https://example.invalid/info.html',
+                               'siteUrl': 'https://example.invalid'}]}
+        return {'body': base64.b64encode(json.dumps(result).encode()).decode()}
+
+    result = namespace['native_search']('search/resolve', {'id': 42, 'offset': offset}, send)
+    return json.loads(base64.b64decode(result['body']))
+
+
+@pytest.mark.parametrize('topic', ['btih:' + 'b' * 40, 'btih:' + 'C' * 32, 'btmh:1220' + 'd' * 64])
+def test_nova_can_return_magnet_and_source_instead_of_file(tmp_path, topic):
+    magnet = 'magnet:?xt=urn:' + topic + '&dn=Open%20Movie&tr=https%3A%2F%2Ftracker.invalid'
+    result = run_nova_fixture(tmp_path, f'import sys\nprint({magnet!r}, sys.argv[2])')
+    assert result == {'magnet': magnet, 'name': 'Open Movie', 'siteUrl': 'https://example.invalid'}
+
+
+def test_nova_still_accepts_file_in_isolated_workspace(tmp_path):
+    result = run_nova_fixture(tmp_path, """
+import pathlib, tempfile, sys
+file = pathlib.Path(tempfile.gettempdir()) / 'test.torrent'
+file.write_bytes(b'd4:infodee')
+print(file, sys.argv[2])
+""")
+    assert base64.b64decode(result['base64']) == b'd4:infodee'
+    assert 'magnet' not in result
+
+
+@pytest.mark.parametrize('answer', [
+    'magnet:?xt=urn:btih:bad', 'magnet:?xt=urn:btih:' + 'a' * 40 + '&xt=invalid',
+    'magnet:?xt=urn:btih:' + 'b' * 40 + '&dn=' + 'x' * 8192, 'https://example.invalid', '',
+])
+def test_nova_rejects_malformed_and_oversized_results(tmp_path, answer):
+    with pytest.raises(ValueError):
+        run_nova_fixture(tmp_path, f'print({answer!r})')
+
+
+def test_nova_cannot_return_file_outside_temporary_directory(tmp_path):
+    outside = tmp_path / 'other.torrent'
+    outside.write_bytes(b'd4:infodee')
+    with pytest.raises(ValueError):
+        run_nova_fixture(tmp_path, f'print({str(outside)!r})')
