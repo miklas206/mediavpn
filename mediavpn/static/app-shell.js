@@ -22,12 +22,12 @@
     button.append(icon(paths[button.dataset.view||button.dataset.vpnTab]||paths.apps),label);
   }
   const back=document.createElement('a');back.className='app-hub-back';back.hidden=true;
-  const backLabel=document.createElement('span');back.append(icon('<path d="m10 6-6 6 6 6M4 12h16"/>'),backLabel);header.insertBefore(back,header.querySelector('#logout'));
+  const backLabel=document.createElement('span');back.append(icon('<path d="m10 6-6 6 6 6M4 12h16"/>'),backLabel);header.prepend(back);
 
   const placeholder = document.createComment('app navigation'); nav.before(placeholder);
   const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'app-navigation-toggle';
   toggle.textContent = '☰'; toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls','app-navigation');
-  nav.id = 'app-navigation'; header.insertBefore(toggle, header.firstChild);
+  nav.id = 'app-navigation'; header.insertBefore(toggle, header.querySelector('.brand'));
   const control = document.createElement('label'); control.className = 'app-navigation-setting';
   const caption = document.createElement('span'), select = document.createElement('select');
   const choices = [['follow-hub','Follow MediaHub'],['sidebar','Sidebar'],['topbar','Top navigation'],['dock-top','Top dock'],['dock-bottom','Bottom dock'],['launcher','Compact menu']];

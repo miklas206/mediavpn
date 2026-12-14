@@ -1,0 +1,153 @@
+/* The frame is shipped locally so the application also works without a Hub. */
+:root {
+  --app-header-height: 64px;
+  --frame-border: var(--line, var(--border, #334655));
+  --frame-panel: var(--surface, var(--panel, #142634));
+  --frame-ink: var(--text, #eaf0f6);
+  --frame-fill: linear-gradient(160deg, color-mix(in srgb, var(--frame-panel) 93%, var(--accent)), var(--bg, #101923));
+}
+:root[data-look="classic"], :root[data-look="precision-terminal"], :root[data-look="edge-signal"] {
+  --frame-fill: var(--bg);
+}
+body:has(> .hub-top) { min-height: 100dvh; display: flex; flex-direction: column; }
+body > header.hub-top, body > footer.hub-foot {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  align-items: center;
+  background: var(--frame-fill);
+  color: var(--frame-ink);
+  gap: 12px;
+}
+body > header.hub-top {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  justify-content: flex-start;
+  min-height: var(--app-header-height);
+  height: auto;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--frame-border);
+  flex-wrap: nowrap;
+}
+body > .hub-top[hidden], .hub-top [hidden] { display: none !important; }
+body > .hub-top > .brand {
+  display: inline-flex;
+  align-items: center;
+  margin-right: auto;
+  gap: 8px;
+  color: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-decoration: none;
+  line-height: 1.15;
+}
+.hub-top > .brand :is(.brand-mark,.mark,img) { width: 28px; height: 28px; flex: none; }
+.hub-top > .brand strong { font-size: inherit; }
+.hub-top > .brand small, .hub-top > .brand > div > span { display: none; }
+.hub-top > .app-hub-back, .hub-account > summary {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  gap: 6px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: 500 13px/1.3 "Segoe UI", Arial, sans-serif;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hub-top .app-hub-back:hover, .hub-account summary:hover { background: var(--frame-panel); }
+.hub-top :is(a,summary,button,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hub-account { position: relative; flex: none; padding: 0; margin: 0; }
+.hub-account summary::-webkit-details-marker { display: none; }
+.hub-account summary::after { content: none; }
+.hub-account .avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--accent);
+  border: 1px solid currentColor;
+  font-weight: 700;
+}
+.hub-account .account-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  display: grid;
+  gap: 12px;
+  width: min(270px, calc(100vw - 32px));
+  padding: 16px;
+  box-sizing: border-box;
+  background: var(--frame-panel);
+  border: 1px solid var(--frame-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px #0005;
+  color: var(--frame-ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  max-height: calc(100dvh - 90px);
+  overflow: auto;
+}
+.hub-account a { color: var(--accent); line-height: 2; }
+.hub-account .appearance-choice, .hub-account .upload-theme-picker {
+  display: grid; margin: 0; gap: 6px; max-width: 100%;
+}
+.hub-account .account-panel select { width: 100%; max-width: 100%; min-height: 36px; }
+body > footer.hub-foot {
+  position: relative;
+  z-index: 19;
+  margin: auto 0 0;
+  min-height: 40px;
+  flex: none;
+  padding: 10px 24px;
+  border-top: 1px solid var(--frame-border);
+  justify-content: space-between;
+  color: var(--muted, #a4b5c6);
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: normal;
+}
+:root[data-app-navigation="sidebar"] #app-navigation { top: var(--app-header-height); overflow-y: auto; }
+:root[data-app-navigation="dock-bottom"] .hub-foot { margin-top: 90px; }
+@media (max-width: 900px) {
+  :root[data-app-navigation="topbar"] .hub-top #app-navigation { top: 100%; }
+}
+@media (max-width: 760px) {
+  :root { --app-header-height: 60px; }
+  body > header.hub-top { padding: 8px 12px; gap: 6px; }
+  body > .hub-top > .brand { font-size: 17px; gap: 5px; }
+  .hub-top > .brand :is(.brand-mark,.mark,img) { width: 26px; height: 26px; }
+  .hub-top > .app-hub-back, .hub-account > summary { min-width: 36px; padding: 0 4px; }
+  .hub-account .account-label, .app-hub-back .return-label { display: none; }
+  .hub-top[data-app="vpn"] .app-hub-back::after { content: "MediaHub"; }
+  body > footer.hub-foot {
+    padding: 8px 16px; gap: 3px; flex-direction: column; align-items: flex-start;
+    font-size: 10px; text-align: left;
+  }
+}
+.hub-top[data-app="gpu"] #plex-link { margin: 0; white-space: nowrap; }
+.hub-top[data-app="gpu"] .mark { display: grid; place-items: center; }
+.hub-top[data-app="gpu"] .brand { white-space: nowrap; }
+.hub-top[data-app="vpn"] .app-navigation-toggle { flex: none; }
+.hub-account .account-panel #logout { margin: 0; width: 100%; }
+.hub-top[data-app="upload"] .upload-theme-picker { color: inherit; }
+@media (max-width: 760px) {
+  .hub-top[data-app="gpu"] #plex-link { font-size: 12px; padding: 6px; }
+  .hub-top[data-app="gpu"] .brand { font-size: 15px; }
+  .hub-top[data-app="gpu"] .long-name { display: none; }
+}
+@media (max-width: 365px) {
+  .hub-top[data-app="vpn"] .app-hub-back::after { display: none; }
+  .hub-top > .app-hub-back .return-name { display: none; }
+  body > .hub-top > .brand { font-size: 15px; }
+}
