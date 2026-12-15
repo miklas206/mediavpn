@@ -7,6 +7,62 @@ let vpnTab = "connection";
 let refreshing = null;
 let gatewayRefresh = null;
 const expandedProfiles = new Set();
+const routeEvidence = new Map();
+let selectedProfile = null;
+function selectProfile(id) {
+  selectedProfile = id;
+  for (const card of document.querySelectorAll('#profiles [data-profile-id].profile')) {
+    card.dataset.selected = String(card.dataset.profileId === id);
+  }
+}
+function drawProof(id, target) {
+  const receipt = routeEvidence.get(id);
+  const title = node('span', t('Latest WireGuard handshake'));
+  const time = stamp => new Date(stamp * 1000).toLocaleString(locale());
+  const value = node('strong', receipt?.handshakeAt ? time(receipt.handshakeAt) : t('Not measured'));
+  target.replaceChildren(title, value);
+  if (!receipt) return;
+  const messages = {
+    tun0: 'MediaSeed · route through tun0 confirmed',
+    unavailable: 'MediaSeed · check the client and the forwarded port',
+    unexpected: 'MediaSeed · the route did not use tun0. Check the VPN binding before downloading.',
+    unassigned: 'MediaSeed is not assigned to this profile'
+  };
+  target.append(node('span', t(messages[receipt.mediaSeed] || messages.unavailable)),
+    node('small', t('Last route check · {0}', {0: time(receipt.checkedAt)})));
+}
+function rememberProfile(card) {
+  card.dataset.selected = String(card.dataset.profileId === selectedProfile);
+  card.addEventListener('focusin', () => selectProfile(card.dataset.profileId));
+  card.addEventListener('click', () => selectProfile(card.dataset.profileId));
+}
+function installCheck(profile, details, controls) {
+  const receipt = node('div', undefined, 'route-receipt');
+  receipt.setAttribute('role','status');
+  if (!profile.healthy) routeEvidence.delete(profile.id);
+  drawProof(profile.id, receipt);
+  details.append(receipt);
+  if (appRole !== 'administrator' || !profile.healthy) return;
+  const check = control(t('Check route and handshake'), async () => {
+    selectProfile(profile.id);
+    routeEvidence.delete(profile.id);
+    receipt.textContent = t('Checking the MediaSeed route and handshake…');
+    try {
+      const result = await api('profiles/' + profile.id + '/check-route', {});
+      routeEvidence.set(profile.id, result);
+      if (result.mediaSeed === 'unexpected') notice(t('MediaSeed · the route did not use tun0. Check the VPN binding before downloading.'));
+      else notice(t('Route check complete'), 'success');
+    } finally { drawProof(profile.id, receipt); }
+  });
+  controls.append(check);
+}
+function profileImpact(profile) {
+  const names = (latestAssignments?.apps || []).filter(app =>
+    app.profileId === profile.id && (app.enabled || app.pending)).map(app => app.name);
+  return names.length ? t("Interrupting this connection affects {0}. Continue?", {0: names.join(', ')})
+    : t("This interrupts traffic on this profile. Continue?");
+}
+
 let noticeTimer;
 const message = document.querySelector('#message');
 const dialog = document.querySelector('#profile-dialog');
@@ -159,12 +215,15 @@ document.querySelector('#server-form').onsubmit = async event => {
   event.preventDefault();
   await action(document.querySelector('#save-server'), async () => {
 
+    const current = [...document.querySelectorAll('#profiles .profile')].find(item => item.dataset.profileId === serverProfile);
+    if (current?.querySelector('.status.connected') && !confirm(profileImpact({id:serverProfile}))) return;
     const result = await api(`profiles/${serverProfile}/server-selection`, {country: document.querySelector('#server-country').value || null}, 'PUT');
     serverDialog.close(); await refresh(); notice(result.reconnecting ? t("Server selection saved. VPN reconnects automatically; connected apps await the newly verified port.") : t("Server selection saved. The profile stays stopped until you press Start."), 'success');
   });
 };
 function selectVPNTab(value, focus = false) {
   if (!['connection', 'cloudflare'].includes(value)) return;
+  const returning = value === 'connection' && vpnTab === 'cloudflare';
   vpnTab = value;
   for (const button of document.querySelectorAll('[data-vpn-tab]')) {
     (button.querySelector('.app-nav-label') || button).textContent = t(button.dataset.vpnTab === 'connection' ? 'Connection' : button.dataset.vpnTab === 'apps' ? 'Apps and domains' : 'Cloudflare');
@@ -175,6 +234,12 @@ function selectVPNTab(value, focus = false) {
   }
   document.querySelector('#add').hidden = value !== 'connection' || appRole !== 'administrator';
   globalThis.MediaVPNGateway?.setTab(value);
+  if (returning && selectedProfile) {
+    const card = [...document.querySelectorAll('#profiles .profile')].find(item => item.dataset.profileId === selectedProfile);
+    if (card) card.scrollIntoView({block:'nearest',behavior:'instant'});
+  }
+  if (value === 'cloudflare' && appRole === 'administrator') void refresh();
+
 }
 for (const button of document.querySelectorAll('[data-vpn-tab]')) {
   (button.querySelector('.app-nav-label') || button).textContent = t(button.dataset.vpnTab === 'connection' ? 'Connection' : button.dataset.vpnTab === 'apps' ? 'Apps and domains' : 'Cloudflare');
@@ -217,12 +282,21 @@ async function refreshProfiles() {
       latestAssignments = value;
       for (const profile of profiles) {
         const slot = document.querySelector(`[data-profile-id="${profile.id}"] .assignment-slot`);
-        if (slot) slot.replaceChildren(profileApps(profile, profiles, value, runtime.enabled));
+        if (slot && !slot.contains(document.activeElement)) {
+          const key = JSON.stringify([value.apps, value.error, profile.id, document.documentElement.lang]);
+          if (slot.dataset.observation !== key) {
+            slot.replaceChildren(profileApps(profile, profiles, value, runtime.enabled));
+            slot.dataset.observation = key;
+          }
+        }
       }
       document.querySelector('#reset-app-assignments').hidden = !value.apps?.some(app => app.enabled !== false || app.pending);
     }).catch(() => {
       latestAssignments = null;
-      for (const slot of document.querySelectorAll('.assignment-slot')) slot.replaceChildren(node('p',t('App status unavailable ? retrying'), 'muted'));
+      for (const slot of document.querySelectorAll('.assignment-slot')) {
+        delete slot.dataset.observation;
+        slot.replaceChildren(node('p',t('App status unavailable · retrying'), 'muted'));
+      }
     }).finally(() => { assignmentRequest = null; });
   }
   document.querySelector('#runtime-state').textContent = runtime.enabled ? t("VPN runtime enabled · status checked now") : t("Preview · tunnel startup is blocked. No traffic uses the VPN yet.");
@@ -241,8 +315,9 @@ async function refreshProfiles() {
     target.append(empty);
   }
   for (const profile of profiles) {
-    const item = node('article',undefined,'profile'); item.dataset.profileId = profile.id; const details = node('div');
-    details.append(node('h2',profile.name),node('span',t(statusNames[profile.state]) || t("Unknown"),'status ' + (profile.healthy ? 'connected' : '')),node('p',`WireGuard · ${profile.endpoint}:${profile.port}`),node('p',t("Public IP: {0} · VPN port: {1}", {0: profile.publicIp || t("Unverified"), 1: profile.forwardedPort || t("Unverified")})));
+    const item = node('article',undefined,'profile'); item.dataset.profileId = profile.id; rememberProfile(item); const details = node('div');
+    details.append(node('h2',profile.name),node('span',t(statusNames[profile.state]) || t("Unknown"),'status ' + (profile.healthy ? 'connected' : '')),node('p',`WireGuard · ${profile.endpoint}:${profile.port}`),node('p',t("Exit IP · {0}", {0: profile.healthy && profile.publicIp || t("Unverified")})),
+      node('p', t("Forwarded port · {0}", {0: profile.healthy && profile.forwardedPort || t(profile.port_forwarding ? "Waiting for port" : "Disabled")})));
     const controls = node('div',undefined,'actions');
     const country = node('p', t("Country: {0}", {0: countryLabel(profile.country)}), 'country-label');
     const flag = countryFlag(profile.country); if (flag) country.append(flag);
@@ -250,7 +325,7 @@ async function refreshProfiles() {
     details.append(node('p', profile.auto_country ? t("Automatic server selection · {0}{1}", {0: profile.auto_country === '*' ? t("across countries") : profile.auto_country, 1: profile.selectedServer ? ' · ' + profile.selectedServer + ' · ' + profile.latencyMs + t(" ms at selection") : t(" · selected at startup")}) : t("Server from your configuration")));
     controls.append(control(t("Server selection"), () => chooseServer(profile)));
     const start = control('Start',async()=>{await api(`profiles/${profile.id}/start`,{}); await refresh(); notice(t("Start requested. Checking the connection."),'success');},'primary'); start.disabled = !runtime.enabled;
-    const stop = control('Stop',async()=>{await api(`profiles/${profile.id}/stop`,{}); await refresh(); notice(t("The connection has stopped."),'success');}); stop.disabled = !runtime.enabled;
+    const stop = control('Stop',async()=>{if (profile.healthy && !confirm(profileImpact(profile))) return;await api(`profiles/${profile.id}/stop`,{}); await refresh(); notice(t("The connection has stopped."),'success');}); stop.disabled = !runtime.enabled;
     const forwarding = node('label'); const toggle = node('input'); toggle.type = 'checkbox'; toggle.checked = profile.port_forwarding === true; toggle.disabled = !runtime.enabled;
     forwarding.append(toggle, node('span', t("Proton port forwarding (NAT-PMP)")));
     toggle.onchange = () => action(toggle, async () => { if (!confirm(t("This stops the tunnel. Only enable it with a Proton profile created with NAT-PMP. Start the profile again after changing it."))) { toggle.checked = !toggle.checked; return; } await api(`profiles/${profile.id}/forwarding`, {enabled: toggle.checked}, 'PUT'); await refresh(); notice(t("Port forwarding setting saved. The profile has stopped; start it again."), 'success'); });
@@ -265,6 +340,7 @@ async function refreshProfiles() {
     more.append(forwarding);
     const remove = controls.querySelector('.danger'); if (remove) more.append(remove);
     more.ontoggle = () => { if (!more.isConnected) return; if (more.open) expandedProfiles.add(profile.id); else expandedProfiles.delete(profile.id); };
+    installCheck(profile, details, controls);
     details.append(more);
     if (appRole === 'administrator') { const slot = node('div', undefined, 'assignment-slot'); slot.append(assignments ? profileApps(profile, profiles, assignments, runtime.enabled) : node('p',t('Loading app status…'),'muted')); details.append(slot); }
     if(appRole==='administrator')controls.append(control(t('Domains and gateway'),()=>{MediaVPNGateway.openProfile(profile.id);selectVPNTab('cloudflare');}));
@@ -302,6 +378,14 @@ function profileApps(profile, profiles, assignments, runtimeEnabled) {
     const other = (app.enabled || app.pending) && app.profileId !== profile.id;
     const status = app.enabled == null ? t('Status unavailable') : app.id === 'mediaseed' && !profile.port_forwarding ? t('Enable NAT-PMP in profile details first.') : other ? t('Uses {0}', {0: profiles.find(item => item.id === app.profileId)?.name || t('another connection')}) : input.checked ? t(app.ready ? 'Connected' : 'Waiting for verified VPN') : t('Not assigned');
     description.append(node('small', status)); label.append(input, description); box.append(label);
+    if (['mediaseed','plex','jellyfin'].includes(app.id)) {
+      const domain = control(t('Domain for {0}', {0: app.name}), () => {
+        selectProfile(profile.id);
+        MediaVPNGateway.openProfile(profile.id, 'org.mediahub.' + app.id);
+        selectVPNTab('cloudflare', true);
+      }, 'domain-link');
+      box.append(domain);
+    }
     if (app.pending && app.profileId === profile.id) {
       description.append(node('small', t('Assignment not confirmed. Retry or remove it.')));
       box.append(control(t('Retry assignment'), async () => { await api('hub-apps/' + app.id, {enabled: true, profileId: profile.id}, 'PUT'); await refresh(); }));
@@ -393,7 +477,13 @@ let refreshingStatus = false;
 async function refreshStatus() {
   if (refreshingStatus || document.hidden || document.querySelector('#workspace').hidden || busy) return;
   refreshingStatus = true;
-  try { await refresh(); } catch {} finally { refreshingStatus = false; }
+  try { await refresh(); } catch {
+    document.querySelector('#runtime-state').textContent = t('Connection lost · showing the last response. Check the server and retry.');
+    for (const row of document.querySelectorAll('#profiles .status.connected')) {
+      row.classList.remove('connected'); row.textContent = t('Last known status');
+    }
+    profileRenderKey = null;
+  } finally { refreshingStatus = false; }
 }
 setInterval(() => { void refreshStatus(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshStatus(); });

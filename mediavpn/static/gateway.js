@@ -3,7 +3,44 @@ globalThis.MediaVPNGateway = (() => {
   const t = (...args) => globalThis.MediaAppI18n.t(...args);
   let data, shared, profiles = [], step = 0, initialized = false, saving = false, editingCredentials = false, tab = "connection", editingSetup = false, refreshing = false;
   let lastRefreshError = '';
-  let requestedProfile = null;
+  let requestedProfile = null, requestedApp = null;
+  function chooseApp() {
+    if (!requestedApp || !data?.apps) return;
+    const selected = data.apps.find(app => app.packageId === requestedApp);
+    if (!selected) {
+      notice(t('Install this app in MediaHub before adding a domain.'));
+      requestedApp = null;
+      return;
+    }
+    if (!draft.routes.some(route => route.packageId === requestedApp) && draft.routes.length < 32) {
+      draft.routes.push({packageId: requestedApp, zoneId: data.zones?.[0]?.id || '', label: ''});
+    }
+    requestedApp = null;
+    step = data.configured ? 3 : 2;
+  }
+  function evidence(panel) {
+    const zone = key => (data?.zones || []).find(item => item.id === key)?.name;
+    const state = value => t(value === true ? 'Verified' : value === false ? 'Check required' : 'Not measured');
+    for (const route of data.routes || []) {
+      const row = element('article', undefined, 'route-checks');
+      row.append(element('strong', route.hostname || route.label),
+        element('span', t('Zone · {0}', {0: zone(route.zoneId) || t('Unknown')})),
+        element('span', t('DNS record · {0}', {0: state(route.dnsReady)})),
+        element('span', t('Proton gateway · {0}', {0: state(data.gateway?.ready)})),
+        element('span', t('Local app · {0}', {0: state(route.localReady)})),
+        element('span', t('Public HTTPS · {0}', {0: state(route.httpsVerified)})));
+      if (route.lastSuccessAt) row.append(element('small',
+        t('Last successful request · {0}', {0: new Date(route.lastSuccessAt * 1000).toLocaleString(globalThis.MediaAppI18n.locale())})));
+      panel.append(row);
+    }
+    for (const connection of data.legacyConnections || []) {
+      const item = element('article', undefined, 'route-checks');
+      item.append(element('strong', t('Existing Cloudflare tunnel · {0}', {0: connection.name})),
+        element('span', t('Connector · {0}', {0: state(connection.connected)})));
+      for (const name of connection.hostnames || []) item.append(element('small', name));
+      panel.append(item);
+    }
+  }
   let draft = {profileId: '', accountId: '', token: '', routes: []};
   const canActivate = () => !saving && !data?.busy && data?.configured && profiles.some(profile => profile.id === draft.profileId && profile.port_forwarding)
     && draft.routes.length > 0 && draft.routes.every(route => route.packageId && route.zoneId && route.label.trim())
@@ -128,13 +165,13 @@ globalThis.MediaVPNGateway = (() => {
   }
   function liveStatus(panel) {
     const status = element('div'); status.id = 'gateway-live';
-    summary(status); outgoing(status); plexPort(status); panel.append(status);
+    evidence(status); summary(status); outgoing(status); plexPort(status); panel.append(status);
   }
   function render(live = false) {
     document.querySelectorAll('#web-gateway details[data-disclosure]').forEach(item => expanded.set(item.dataset.disclosure, item.open));
     const active = document.activeElement;
     const focusedApp = active?.dataset?.app;
-    if (live && active?.closest?.('#web-gateway') && (active.tagName === 'SELECT' || (active.tagName === 'INPUT' && active.type !== 'checkbox'))) {
+    if (live && active?.closest?.('#web-gateway')) {
       const status = document.querySelector('#gateway-live');
       if (status) { const holder = element('div'); liveStatus(holder); status.replaceWith(holder.firstChild); }
       return;
@@ -152,13 +189,14 @@ globalThis.MediaVPNGateway = (() => {
     const titles = ['Requirements', 'Proton profile', 'Cloudflare access', 'Apps and domains'];
     const nav = element('nav', undefined, 'gateway-steps'); nav.setAttribute('aria-label', t('Gateway setup'));
     const showGuide = !data.enabled || editingSetup;
-    const displayStep = tab === 'cloudflare' ? 2 : step;
+    panel.append(element('p', t('A domain is optional. Installed apps can still use their local addresses.'), 'muted'));
+    const displayStep = step;
     titles.forEach((title, index) => {
       const link = button((index + 1) + '. ' + t(title), async () => { step = index; });
       link.setAttribute('aria-current', index === step ? 'step' : 'false'); nav.append(link);
     });
-    if (tab !== 'cloudflare' && showGuide) panel.append(nav, element('h3', t(titles[step])));
-    if (tab !== 'cloudflare' && !showGuide) {
+    if (showGuide) panel.append(nav, element('h3', t(titles[step])));
+    if (!showGuide) {
       for (const route of data.routes || []) { const row = element('article', undefined, 'compact-route'); row.append(element('strong', route.hostname), element('span', t(route.httpsVerified ? 'HTTPS verified' : ['blocked','conflict'].includes(route.status) ? 'Needs attention' : 'Checking...'), 'muted')); panel.append(row); }
       panel.append(button('Edit gateway setup', async () => { editingSetup = true; step = 3; }));
     } else if (displayStep === 0) {
@@ -205,6 +243,8 @@ globalThis.MediaVPNGateway = (() => {
       routeRows(panel);
       const selected = profiles.find(profile => profile.id === draft.profileId);
       const activate = button('Activate gateway and app domains', async () => {
+        if (data.enabled && data.profileId && draft.profileId !== data.profileId &&
+            !confirm(t('Move all listed domains to this profile? Access may pause while certificates and routing are checked.'))) return;
         data = await api('hub-web-gateway/config', {enabled: true, profileId: draft.profileId, routes: draft.routes}, 'PUT');
         draft.routes = data.routes.map(route => ({id: route.id, packageId: route.packageId, zoneId: route.zoneId, label: route.label}));
         editingSetup = false; notice(t('Gateway setup saved. DNS, certificates and public HTTPS are being checked.'), 'success');
@@ -214,14 +254,15 @@ globalThis.MediaVPNGateway = (() => {
       if (!selected?.port_forwarding) panel.append(element('p', t('Complete the Proton profile step with NAT-PMP enabled before activation.'), 'muted'));
     }
     const actions = element('div', undefined, 'actions');
-    if (tab !== 'cloudflare' && showGuide && step) actions.append(button('Back', async () => { step--; }));
-    if (tab !== 'cloudflare' && showGuide && step < 3) actions.append(button('Next', async () => { step++; }, true));
+    if (showGuide && step) actions.append(button('Back', async () => { step--; }));
+    if (showGuide && step < 3) actions.append(button('Next', async () => { step++; }, true));
     actions.append(button('Refresh gateway status', async () => { await api('hub-web-gateway/reconcile', {}); await refresh(profiles, true); }));
     if (data.enabled) actions.append(button('Disable public domains', async () => {
+      if (!confirm(t('Disable public access for the listed app domains? Local access is kept.'))) return;
       data = await api('hub-web-gateway/config', {enabled: false, profileId: data.profileId, routes: []}, 'PUT');
       draft.routes = []; notice(t('Public domains disabled. Check gateway status for cleanup progress.'), 'success');
     }));
-    if (tab !== 'cloudflare') { panel.append(actions); liveStatus(panel); }
+    panel.append(actions); liveStatus(panel);
     if (focusedApp) [...panel.querySelectorAll('input[data-app]')].find(item => item.dataset.app === focusedApp)?.focus({preventScroll: true});
   }
   async function refresh(currentProfiles, force = false) {
@@ -254,6 +295,7 @@ globalThis.MediaVPNGateway = (() => {
       }
       if (!draft.profileId && profiles.length === 1) draft.profileId = profiles[0].id;
       if (requestedProfile) { draft.profileId=requestedProfile;requestedProfile=null;editingSetup=true;step=0; }
+      chooseApp();
       document.querySelector('#shared-apps')?.remove();
       render(!force);
     } catch (error) {
@@ -261,5 +303,8 @@ globalThis.MediaVPNGateway = (() => {
       if (!data) render();
     } finally { refreshing = false; }
   }
-  return {refresh, openProfile(id) {requestedProfile=id;editingSetup=true;step=0;if(data){draft.profileId=id;requestedProfile=null;render();}}, setTab(value) { tab = value; if (data) render(); }};
+  return {refresh, openProfile(id, app) {
+    requestedProfile=id; requestedApp=app; editingSetup=true; step=0;
+    if(data){draft.profileId=id;requestedProfile=null;chooseApp();render();}
+  }, setTab(value) { tab = value; if (data) render(); }};
 })();

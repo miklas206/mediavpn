@@ -1,3 +1,4 @@
+from mediavpn.route_check import RouteCheck
 from mediavpn.transfer_settings import TransferSettings
 import hashlib
 import ipaddress
@@ -344,7 +345,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
 
     @app.get("/healthz")
     def health():
-        return {"status": "healthy", "version": "0.2.45"}
+        return {"status": "healthy", "version": "0.2.46"}
 
     @app.get("/api/runtime")
     def runtime_status(session=Depends(authorized)):
@@ -777,6 +778,13 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
                 path.unlink(missing_ok=True)
                 raise
         return {"id": identifier, "name": body.name.strip(), "state": "stopped"}
+
+    route_check = RouteCheck(runtime, shared, seedbox)
+
+    @app.post("/api/profiles/{identifier}/check-route")
+    def inspect_route(identifier: str, session=Depends(authorized)):
+        find(identifier)
+        return route_check.inspect(identifier)
 
     @app.post("/api/profiles/{identifier}/{action}")
     @cause("user", "profile_action")

@@ -1,5 +1,14 @@
 # MediaVPN
 
+## 0.2.46 · Kontrollér forbindelsen og domænet
+
+Vælg en forbindelse og **Kontrollér rute og håndtryk** som administrator. Profil, observeret udgangs-IP, port og seneste målte WireGuard-håndtryk vises hver for sig. For en tilknyttet MediaSeed spørger vi torrentklientens egen netværksstak om ruten til en dokumentationsadresse. Opslaget sender ingen pakker. Klientens VPN-binding og identitet skal passe både før og efter. Kontrollen ændrer ingen downloadindstillinger og åbner ingen ny tunnel.
+
+I Docker-drift måler den eksisterende, kildekontrollerede relay-pakke tidspunktet via WireGuard i profilens netværk. Første måling kan kræve, at pakken bygges automatisk. Den midlertidige, skrivebeskyttede hjælper har kun NET_ADMIN i den pågældende netværkskontekst, ingen værtsmapper og ingen Docker-socket. Den fjernes efter målingen. På en vært uden en målbar grænseflade står der **Ikke målt**. En ruteprøve erstatter aldrig den løbende kontrol før download.
+
+**Domæne til …** åbner hele Cloudflare-guiden med appen valgt. Det er valgfrit. Du kan fortsat bruge appens lokale adresse. Gennemgå eksisterende domæner, zone og profil før aktivering. Med MediaHub 0.6.114 vises resultat for DNS, lokal appkontakt, gateway og seneste offentlige forespørgsel særskilt. En ældre Hub kan mangle målinger. Eksisterende Cloudflare-tunneler forbliver adskilt fra Proton-gatewayen.
+
+
 ## 0.2.45 · Søgning med filter og fillister
 
 MediaSeed kan sortere op til 10.000 søgeresultater og vælge et minimum af seedere, inden den aktuelle side vises. Et resultat kontrolleres mod den oprindelige kilde inden tilføjelse. Højst seks offentlige emner deler én kort, isoleret måling gennem VPN. Feltet med filer viser kun navne og størrelser fra modtagne metadata. Det midlertidige svar sendes til MediaSeed uden at skrive filnavne i Docker-loggen. Private kilder springes over. Aktiviteten henter ingen fildata og ændrer ikke køen.
