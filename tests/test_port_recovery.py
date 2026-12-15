@@ -11,6 +11,7 @@ from docker.errors import NotFound
 
 from mediavpn import port_recovery as ports
 from mediavpn import port_worker as worker
+from mediavpn.gateway_image import natpmp
 from mediavpn.seedbox import Seedbox
 from mediavpn.web_gateway import WebGateway
 
@@ -347,3 +348,171 @@ def test_no_packet_when_gateway_route_is_not_tun0(monkeypatch):
     with pytest.raises(ValueError):
         worker.verify_address("192.0.2.3")
     sock.assert_not_called()
+
+
+@pytest.mark.parametrize("lost", [0, 1, 2, 3])
+def test_retry_only_missing_replies_on_one_bound_socket(monkeypatch, lost):
+    monkeypatch.setattr(
+        worker.subprocess, "check_output", lambda *a, **k: b'[{"dev":"tun0"}]'
+    )
+    socket_class = Mock()
+    stream = Mock()
+    stream.__enter__ = Mock(return_value=stream)
+    stream.__exit__ = Mock(return_value=False)
+    socket_class.return_value = stream
+    monkeypatch.setattr(worker.socket, "socket", socket_class)
+    stream.recv.side_effect = [TimeoutError()] * lost + [b"answer"]
+    if lost == 3:
+        with pytest.raises(worker.MissingReply):
+            worker.exchange(b"request")
+    else:
+        assert worker.exchange(b"request") == b"answer"
+    socket_class.assert_called_once_with(socket.AF_INET, socket.SOCK_DGRAM)
+    stream.setsockopt.assert_called_once_with(
+        socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tun0"
+    )
+    stream.connect.assert_called_once_with(("10.2.0.1", 5351))
+    count = min(3, lost + 1)
+    assert [entry.args[0] for entry in stream.settimeout.call_args_list] == [
+        0.25,
+        0.5,
+        1.0,
+    ][:count]
+    assert [entry.args[0] for entry in stream.send.call_args_list] == [
+        b"request"
+    ] * count
+
+
+@pytest.fixture
+def leased_port(monkeypatch):
+    clock = SimpleNamespace(wall=2000, monotonic=1000)
+    monkeypatch.setattr(
+        worker,
+        "time",
+        SimpleNamespace(time=lambda: clock.wall, monotonic=lambda: clock.monotonic),
+    )
+    address = Mock()
+    monkeypatch.setattr(worker, "verify_address", address)
+    request = Mock(return_value={"publicPort": 43210, "lifetime": 60})
+    pair = worker.Lease()
+
+    def refresh():
+        pair.refresh(natpmp, 41234, "192.0.2.1", request)
+
+    refresh()
+    assert (pair.public, pair.due, pair.deadline, pair.expires_at) == (
+        43210,
+        1028,
+        1060,
+        2060,
+    )
+    clock.wall += 28
+    clock.monotonic += 28
+    request.reset_mock()
+    return pair, clock, address, request, refresh
+
+
+@pytest.mark.parametrize("missing", ["address", "tcp", "udp"])
+def test_retry_uses_only_the_original_confirmed_pair(leased_port, missing):
+    pair, clock, address, request, refresh = leased_port
+    if missing == "address":
+        address.side_effect = worker.MissingReply()
+    else:
+        request.side_effect = ([request.return_value] if missing == "udp" else []) + [
+            worker.MissingReply()
+        ]
+    refresh()
+    assert pair.retrying and pair.remaining() == 32
+    assert (pair.public, pair.due, pair.deadline, pair.expires_at) == (
+        43210,
+        1030,
+        1060,
+        2060,
+    )
+    assert [c.args[0] for c in request.call_args_list] == {
+        "address": [],
+        "tcp": [2],
+        "udp": [2, 1],
+    }[missing]
+    assert all(
+        c.args[1:] == (41234, 43210, 60, worker.FORBIDDEN)
+        for c in request.call_args_list
+    )
+    address.side_effect = None
+    request.side_effect = [request.return_value, {"publicPort": 43210, "lifetime": 30}]
+    clock.wall += 2
+    clock.monotonic += 2
+    refresh()
+    assert not pair.retrying and pair.remaining() == 30 and pair.due == 1045
+    assert (pair.deadline, pair.expires_at) == (1060, 2060)
+
+
+def test_missing_first_grant_rolls_back_partial_allocation(leased_port):
+    _, _, _, request, _ = leased_port
+    pair = worker.Lease()
+    request.side_effect = [request.return_value, worker.MissingReply(), {}, {}]
+    with pytest.raises(worker.MissingReply):
+        pair.refresh(natpmp, 41234, "192.0.2.1", request)
+    assert pair.public == 0 and not pair.retrying
+    assert [call.args[:4] for call in request.call_args_list] == [
+        (2, 41234, 0, 60),
+        (1, 41234, 43210, 60),
+        (1, 41234, 43210, 0),
+        (2, 41234, 43210, 0),
+    ]
+
+
+@pytest.mark.parametrize("wall,elapsed", [(50, 28), (28, 50), (-100, 51), (61, 61)])
+def test_never_extend_a_lease_during_an_outage_or_clock_jump(
+    leased_port, wall, elapsed
+):
+    pair, clock, _, request, refresh = leased_port
+
+    def timeout(*_args):
+        clock.wall = 2000 + wall
+        clock.monotonic = 1000 + elapsed
+        raise worker.MissingReply()
+
+    request.side_effect = timeout
+    with pytest.raises(worker.MissingReply):
+        refresh()
+    assert not pair.retrying and pair.remaining() <= 10
+    with pytest.raises(ValueError):
+        refresh()
+    request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "wrong-address",
+        "rejection",
+        "refused",
+        "send-timeout",
+        "tcp-changed",
+        "udp-changed",
+        "short",
+    ],
+)
+def test_explicit_error_or_conflicting_grant_cannot_use_retry_window(
+    leased_port, fault
+):
+    pair, _, address, request, refresh = leased_port
+    if fault == "wrong-address":
+        address.side_effect = ValueError("address changed")
+    elif fault == "rejection":
+        request.side_effect = ValueError("NAT-PMP rejection")
+    elif fault == "refused":
+        request.side_effect = ConnectionRefusedError()
+    elif fault == "send-timeout":
+        request.side_effect = TimeoutError()
+    elif fault == "short":
+        request.return_value = {"publicPort": 43210, "lifetime": 15}
+    else:
+        request.side_effect = (
+            [request.return_value] if fault == "udp-changed" else []
+        ) + [{"publicPort": 43211, "lifetime": 60}]
+    with pytest.raises((ValueError, ConnectionRefusedError, TimeoutError)):
+        refresh()
+    assert not pair.retrying
+    assert (pair.deadline, pair.expires_at) == (1060, 2060)

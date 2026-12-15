@@ -241,14 +241,21 @@ def test_actual_session_reads_only_metadata_from_synthetic_loopback(tmp_path):
     original = lt.add_torrent_params()
     original.ti = data
     original.save_path = str(source)
-    seed.add_torrent(original)
+    seeder = seed.add_torrent(original)
     params = peer_measurement.parameters(lt, str(data.info_hash()))
     assert not params.trackers and not params.url_seeds and not params.http_seeds
     params.save_path = str(target)
     handle = observer.add_torrent(params)
     deadline = time.monotonic() + 3
-    while not seed.listen_port() and time.monotonic() < deadline:
+    # libtorrent listens before the test source finishes checking its pieces.
+    # A connection made during that window can be rejected as paused.
+    while time.monotonic() < deadline:
+        state = seeder.status()
+        if seed.listen_port() and state.is_seeding and not state.paused:
+            break
         time.sleep(0.05)
+    else:
+        pytest.fail("The synthetic loopback source never became a seeder")
     handle.connect_peer(("127.0.0.1", seed.listen_port()))
     result = peer_measurement.observe(handle, seconds=5)
     assert result["status"] == "seeder" and result["percent"] == 100
@@ -287,7 +294,7 @@ def test_shared_deadline_filtered_manifest_and_private_torrent():
 
 def test_batch_frame_stream_does_not_log_names_and_validates_generation(provider):
     import struct
-    box, docker, helper, vpn = provider
+    box, docker, helper, _vpn = provider
     stream = helper.attach_socket.return_value
     rows = [{"status": "complete", "percent": 100, "fileCount": 1,
              "files": [{"path": "film.mkv", "size": 42, "extra": "never"}]},

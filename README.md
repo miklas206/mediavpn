@@ -1,5 +1,13 @@
 # MediaVPN
 
+## 0.2.49 · Stabil fornyelse af MediaSeeds port
+
+Ved et manglende svar fra den separate NAT-PMP-port prøver hjælperen igen på den samme VPN-forbindelse. En allerede bekræftet port kan bruges frem til sikkerhedsmargenen på ti sekunder. Først når både TCP og UDP er bekræftet på samme port, får porten en ny udløbstid. Første tildeling kræver fortsat begge svar.
+
+Et afslag, en modstridende port, en ændret udgangsadresse eller en forkert rute lukker adgangen. Det samme gælder, når den løbende kontrol af profilen eller dens tilladelse bortfalder. Opdateringen udskifter den tidligere porthjælper automatisk og kan kortvarigt sætte MediaSeed på pause, mens porten bekræftes. Den valgte VPN-profil og køen bevares.
+
+Tidsgrænser og genforsøg følger principperne i [RFC 6886](https://www.rfc-editor.org/rfc/rfc6886.html#section-3.3) og [Protons beskrivelse af portfornyelse](https://protonvpn.com/support/port-forwarding-manual-setup).
+
 ## 0.2.48 · Start af porthjælper
 
 Porthjælperen bruger to lokale logfiler på højst 1 MiB hver, så Docker kan starte den med standardkomprimering. Udskiftningen kræver ingen ændring i den valgte VPN-profil.

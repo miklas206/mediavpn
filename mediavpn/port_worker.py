@@ -11,6 +11,14 @@ import time
 from pathlib import Path
 
 
+class MissingReply(TimeoutError):
+    """The gateway did not answer a request sent on the verified tunnel."""
+
+
+RESERVE = 10  # Keep the same safety margin enforced by TorrentPort.report.
+FORBIDDEN = frozenset({8080, 8000, 51820, 51879})
+
+
 def validate(config, identity, now):
     if (
         config.get("identity") != identity
@@ -33,11 +41,18 @@ def exchange(packet):
     if len(route) != 1 or route[0].get("dev") != "tun0":
         raise ValueError("No provider route")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.settimeout(2)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tun0")
         sock.connect((gateway, 5351))
-        sock.send(packet)
-        return sock.recv(64)
+        # NAT-PMP requests are idempotent. Only repeat a lost reply. Bound
+        # each exchange to less than the previous two-second timeout.
+        for timeout in (0.25, 0.5, 1.0):
+            sock.settimeout(timeout)
+            sock.send(packet)
+            try:
+                return sock.recv(64)
+            except TimeoutError:
+                pass
+        raise MissingReply("No NAT-PMP reply on tun0")
 
 
 def verify_address(expected):
@@ -55,6 +70,51 @@ def mapping(nat, inside, opcode, private, public, lifetime, forbidden):
     return nat.mapping(
         exchange(packet), opcode, private, forbidden, deleting=not lifetime
     )
+
+
+class Lease:
+    """One verified TCP/UDP pair. No failed attempt can extend either deadline."""
+
+    def __init__(self):
+        self.public = 0
+        self.deadline = self.expires_at = self.due = 0
+        self.retrying = False
+
+    def remaining(self):
+        return min(self.deadline - time.monotonic(), self.expires_at - time.time())
+
+    def refresh(self, nat, inside, address, request):
+        start, wall = time.monotonic(), time.time()
+        if self.public and self.remaining() <= RESERVE:
+            raise ValueError("Lease is expiring")
+        try:
+            verify_address(address)
+            if self.public:
+                # The initial allocator rolls back both mappings on a partial
+                # grant. Never send that deletion for a lost renewal response.
+                lifetime = 60
+                for opcode in (2, 1):
+                    result = request(opcode, inside, self.public, 60, FORBIDDEN)
+                    if result["publicPort"] != self.public:
+                        raise ValueError("Provider changed the confirmed port")
+                    lifetime = min(lifetime, result["lifetime"])
+                public = self.public
+            else:
+                pair = nat.lease(inside, 0, FORBIDDEN, exchange=request)
+                public, lifetime = pair["publicPort"], min(60, pair["lifetime"])
+        except MissingReply:
+            if not self.public or self.remaining() <= RESERVE:
+                raise
+            self.retrying = True
+            self.due = time.monotonic() + 2
+            return
+        if not 1024 <= public <= 65535 or public in FORBIDDEN or lifetime < 30:
+            raise ValueError("Invalid public mapping")
+        self.public = public
+        self.deadline = start + lifetime
+        self.expires_at = wall + lifetime
+        self.due = start + min(28, lifetime / 2)
+        self.retrying = False
 
 
 def check_unused(inside):
@@ -113,15 +173,14 @@ def main():
     def request(*args):
         return mapping(nat, inside, *args)
 
-    def inactive():
+    def inactive(reason="stopped"):
         try:
-            write(status, {"ready": False, "checkedAt": time.time()})
+            write(status, {"ready": False, "checkedAt": time.time(), "reason": reason})
         finally:
             permit(nat, inside, identity, False)
 
-    prior = 0
-    due = 0
-    deadline = 0
+    pair = Lease()
+    last_public = 0
     failures = 0
     try:
         # A new worker must never adopt an unrelated listening socket.
@@ -137,34 +196,39 @@ def main():
             ):
                 break
             try:
-                if time.monotonic() >= due:
-                    verify_address(value["publicIp"])
-                    start = time.monotonic()
-                    lease = nat.lease(
-                        inside, prior, {8080, 8000, 51820, 51879}, exchange=request
-                    )
-                    prior = lease["publicPort"]
-                    deadline = start + min(60, lease["lifetime"])
-                    due = start + min(28, lease["lifetime"] // 2)
-                    if prior < 1024:
-                        raise ValueError("Refusing reserved port")
+                if time.monotonic() >= pair.due:
+                    pair.refresh(nat, inside, value["publicIp"], request)
+                    last_public = pair.public
+                if pair.remaining() <= RESERVE:
+                    raise ValueError("Lease is expiring")
                 permit(nat, inside, identity, True)
-                validate(state, identity, time.time())
-                remaining = deadline - time.monotonic()
-                if remaining <= 10:
+                # The controller may have disabled this lease while waiting
+                # for replies. Re-read its heartbeat before reporting ready.
+                current = json.loads(config.read_text())
+                validate(current, identity, time.time())
+                if stop.is_set() or any(
+                    current[k] != value[k]
+                    for k in ("internalPort", "publicIp", "generation")
+                ):
+                    break
+                remaining = pair.remaining()
+                if remaining <= RESERVE:
                     raise ValueError("Lease is expiring")
                 write(
                     status,
                     {
                         **value,
                         "ready": True,
+                        "retrying": pair.retrying,
                         "checkedAt": time.time(),
-                        "publicPort": prior,
-                        "expiresAt": time.time() + remaining,
+                        "publicPort": pair.public,
+                        "expiresAt": min(pair.expires_at, time.time() + remaining),
                     },
                 )
                 failures = 0
-                stop.wait(3)
+                stop.wait(
+                    max(0.05, min(3, pair.due - time.monotonic(), remaining - RESERVE))
+                )
             except (
                 OSError,
                 ValueError,
@@ -172,17 +236,17 @@ def main():
                 TypeError,
                 struct.error,
                 subprocess.SubprocessError,
-            ):
-                inactive()
-                due = 0
+            ) as error:
+                inactive(type(error).__name__)
+                pair = Lease()
                 failures = min(failures + 1, 3)
                 stop.wait(min(6 * failures, 18))
     finally:
         inactive()
-        if prior:
+        if last_public:
             for opcode in (1, 2):
                 try:
-                    request(opcode, inside, prior, 0, set())
+                    request(opcode, inside, last_public, 0, set())
                 except (OSError, ValueError, subprocess.SubprocessError):
                     pass
 
