@@ -142,6 +142,7 @@ class Seedbox:
         self.data = Path(data)
         self.path = self.data / "seedbox.json"
         self.lock = threading.RLock()
+        self.probe_slot = threading.BoundedSemaphore(1)
         self.read_cache = {}
         self.status_snapshot = None
         self.error = None
@@ -635,6 +636,9 @@ class Seedbox:
                 raise HTTPException(422, "Invalid RSS feed path")
         if path.startswith("search/"):
             validate_search(path, method, payload)
+            if path == "search/probe":
+                from mediavpn.availability import probe
+                return probe(self, payload["hash"])
         elif method == "POST":
             fields = {
                 "torrents/add": {"urls", "stopped", "paused", "savepath", "ratioLimit", "seedingTimeLimit", "shareLimitAction", "category", "tags", "downloadPath", "useDownloadPath", "autoTMM", "skip_checking"},

@@ -128,3 +128,12 @@ def test_nova_cannot_return_file_outside_temporary_directory(tmp_path):
     outside.write_bytes(b'd4:infodee')
     with pytest.raises(ValueError):
         run_nova_fixture(tmp_path, f'print({str(outside)!r})')
+
+
+def test_public_observation_only_for_known_search_engines():
+    for engine in ('eztv', 'synthetic', 'private-torrents'):
+        result, calls = execute('search/resolve', {'id':7,'offset':12}, lambda path,body: {
+            'results':[{'fileName':'Synthetic', 'engineName':engine, 'siteUrl':'https://example.invalid',
+                        'fileUrl':'magnet:?xt=urn:btih:'+'a'*40}]})
+        assert bool(result.get('publicPlugin')) == (engine == 'eztv')
+        assert len(calls) == 1

@@ -3,7 +3,7 @@ import re
 from fastapi import HTTPException
 
 READS = {'search/plugins', 'search/results'}
-WRITES = {'search/start', 'search/stop', 'search/delete', 'search/bootstrap', 'search/reset', 'search/resolve', 'search/enablePlugin'}
+WRITES = {'search/start', 'search/stop', 'search/delete', 'search/bootstrap', 'search/reset', 'search/resolve', 'search/probe', 'search/enablePlugin'}
 
 
 def validate(path, method, payload):
@@ -12,6 +12,7 @@ def validate(path, method, payload):
         'search/start': {'pattern', 'plugins', 'category'},
         'search/results': {'id', 'offset', 'limit'},
         'search/stop': {'id'}, 'search/delete': {'id'},
+        'search/probe': {'hash'},
         'search/resolve': {'id', 'offset'}, 'search/enablePlugin': {'names', 'enable'},
     }
     if path not in fields or method != ('GET' if path in READS else 'POST') or set(payload) != fields[path]:
@@ -19,6 +20,9 @@ def validate(path, method, payload):
     for key in ('id', 'offset', 'limit'):
         if key in payload and (type(payload[key]) is not int or not 0 <= payload[key] <= (50 if key == 'limit' else 10000 if key == 'offset' else 2147483647)):
             raise HTTPException(422, 'Invalid search page')
+    if path == 'search/probe' and (not isinstance(payload['hash'], str)
+            or not re.fullmatch(r'[a-f0-9]{40}(?:[a-f0-9]{24})?', payload['hash']) or not payload['hash'].strip('0')):
+        raise HTTPException(422, 'Invalid observation topic')
     if path == 'search/start':
         if (not isinstance(payload['pattern'], str) or not 2 <= len(payload['pattern'].strip()) <= 200
                 or payload['category'] != 'all' or not isinstance(payload['plugins'], str)
@@ -42,8 +46,8 @@ def native_search(path,payload,send):
             if type(job.get('id')) is int:
                 send('search/delete',urllib.parse.urlencode({'id':job['id']}).encode())
         return output({'reset':True})
+    catalog=['eztv','limetorrents','piratebay','solidtorrents','torlock','torrentproject','torrentscsv']
     if path=='search/bootstrap':
-        catalog=['eztv','limetorrents','piratebay','solidtorrents','torlock','torrentproject','torrentscsv']
         installed={row['name'] for row in read('search/plugins')}
         missing=[name for name in catalog if name not in installed]
         # Preserve installed versions and intentionally disabled plugins on upgrade.
@@ -57,6 +61,7 @@ def native_search(path,payload,send):
         if len(rows)!=1:raise ValueError('Search result expired')
         row=rows[0];link=row.get('fileUrl','')
         public={'name':str(row.get('fileName',''))[:500],'siteUrl':str(row.get('siteUrl',''))[:500]}
+        if row.get('engineName') in catalog:public['publicPlugin']=True
         def magnet_result(value):
             if len(value)>8192 or any(ord(char)<32 for char in value):
                 raise ValueError('Invalid magnet length or control character')

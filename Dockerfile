@@ -9,7 +9,7 @@ LABEL org.mediahub.resources.client-limits="1"
 LABEL org.mediahub.mediavpn.nas-storage="rslave-v1"
 WORKDIR /app
 COPY --from=dependency-manifest /manifest/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && python -I -c "import libtorrent"
 RUN useradd --uid 1000 --create-home mediavpn && mkdir /data && chown mediavpn:mediavpn /data
 COPY pyproject.toml ./
 COPY mediavpn ./mediavpn

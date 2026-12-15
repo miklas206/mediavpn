@@ -1,5 +1,11 @@
 # MediaVPN
 
+## 0.2.43 · Tilgængelighed fra MediaSeeds søgning
+
+En bruger kan undersøge et offentligt søgeresultat, før det tilføjes. MediaVPN kontrollerer først klienten og tunnelen. Hvis der ikke er en aktuel observation i klienten, starter en kortvarig hjælpecontainer fra MediaVPNs eget image. Den deler kun tunnelens netværk, bruger tun0 og har ingen mediemapper, ingen Docker-socket og ingen gemte profiler. En søgning i det offentlige DHT-netværk kan vise den offentlige torrents identifikator til andre deltagere via VPN. Private torrentfiler sendes ikke til denne måling.
+
+Der måles i op til 16 sekunder uden fildownload. Kaldet kan også bruge tid på at læse søgeresultatet og starte målingen. En ukendt status kan skyldes manglende svar. Klienten ændres ikke. En installation uden den verificerede tunnel kan ikke måle. Den administrerede installation bruger Docker-værtens standardnavn for appcontaineren og medtager libtorrent i imaget. Den almindelige forhåndsvisning har fortsat ingen adgang til Docker-værten.
+
 ## 0.2.42 · Aktuel pladsstatus
 
 MediaSeed kan hente en frisk optælling af torrentkøen, når RSS skal reservere plads. SSO og integrationstest kan igen starte uden Docker-klienten. Den administrerede drift kontrollerer fortsat Docker-fejl og afviser ukendte tilstande.
