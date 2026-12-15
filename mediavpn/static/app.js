@@ -305,7 +305,8 @@ async function refreshProfiles() {
   }
   const activeProfile = profiles.find(profile => profile.healthy) || profiles.find(profile => profile.state === 'starting');
   if (activeProfile) document.querySelector('#runtime-state').textContent = [activeProfile.name, t(statusNames[activeProfile.state]), countryLabel(activeProfile.country), activeProfile.publicIp].filter(Boolean).join(' \u00b7 ');
-  const renderKey=JSON.stringify([profiles.map(({checkedAt,...profile})=>profile),runtime.enabled,appRole,document.documentElement.lang]);
+  const seed=runtime.seedbox;
+  const renderKey=JSON.stringify([seed?.profileId,seed?.ready,seed?.dedicatedPort,seed?.forwardedPort,profiles.map(({checkedAt,...profile})=>profile),runtime.enabled,appRole,document.documentElement.lang]);
   if(renderKey===profileRenderKey)return;profileRenderKey=renderKey;
   const target = document.querySelector('#profiles'); const restoreInteraction = preserveListInteraction(target, 'profileId'); target.replaceChildren();
   if (!profiles.length) {
@@ -315,9 +316,10 @@ async function refreshProfiles() {
     target.append(empty);
   }
   for (const profile of profiles) {
+    const ownPort=seed?.enabled && seed.profileId===profile.id && seed.ready && seed.dedicatedPort && profile.portPending && profile.healthy && seed.publicIp===profile.publicIp;
     const item = node('article',undefined,'profile'); item.dataset.profileId = profile.id; rememberProfile(item); const details = node('div');
     details.append(node('h2',profile.name),node('span',t(statusNames[profile.state]) || t("Unknown"),'status ' + (profile.healthy ? 'connected' : '')),node('p',`WireGuard · ${profile.endpoint}:${profile.port}`),node('p',t("Exit IP · {0}", {0: profile.healthy && profile.publicIp || t("Unverified")})),
-      node('p', t("Forwarded port · {0}", {0: profile.healthy && profile.forwardedPort || t(profile.port_forwarding ? "Waiting for port" : "Disabled")})));
+      node('p', ownPort ? t("MediaSeed · separate Proton port {0}",{0:seed.forwardedPort}) : t("Forwarded port · {0}", {0: profile.healthy && profile.forwardedPort || t(profile.port_forwarding ? "Waiting for port" : "Disabled")})));
     const controls = node('div',undefined,'actions');
     const country = node('p', t("Country: {0}", {0: countryLabel(profile.country)}), 'country-label');
     const flag = countryFlag(profile.country); if (flag) country.append(flag);
@@ -340,6 +342,9 @@ async function refreshProfiles() {
     more.append(forwarding);
     const remove = controls.querySelector('.danger'); if (remove) more.append(remove);
     more.ontoggle = () => { if (!more.isConnected) return; if (more.open) expandedProfiles.add(profile.id); else expandedProfiles.delete(profile.id); };
+    if (ownPort) details.append(node('p',t('MediaSeed is using a separately verified port while the main port is unavailable.'),'muted'));
+    else if (seed?.enabled && seed.profileId===profile.id && !seed.ready && profile.healthy && profile.portPending && profile.port_forwarding)
+      details.append(node('p',t('The VPN is connected. MediaSeed waits for a verified port before starting the torrent client.'),'muted'));
     installCheck(profile, details, controls);
     details.append(more);
     if (appRole === 'administrator') { const slot = node('div', undefined, 'assignment-slot'); slot.append(assignments ? profileApps(profile, profiles, assignments, runtime.enabled) : node('p',t('Loading app status…'),'muted')); details.append(slot); }

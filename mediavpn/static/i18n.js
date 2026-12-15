@@ -1,6 +1,9 @@
 // Account language; English source keys and Danish translations.
 (() => {
 const messages = {
+  "MediaSeed · separate Proton port {0}": "MediaSeed · separat Proton-port {0}",
+  "MediaSeed is using a separately verified port while the main port is unavailable.": "MediaSeed bruger en særskilt verificeret port, mens den primære port er utilgængelig.",
+  "The VPN is connected. MediaSeed waits for a verified port before starting the torrent client.": "VPN er tilsluttet. MediaSeed afventer en bekræftet port, før torrentklienten starter.",
   "Move all listed domains to this profile? Access may pause while certificates and routing are checked.": "Flyt alle viste domæner til denne profil? Adgangen kan kortvarigt blive afbrudt, mens certifikater og ruter kontrolleres.",
   "Disable public access for the listed app domains? Local access is kept.": "Slå offentlig adgang til de viste domæner fra? Lokal adgang bevares.",
   "A domain is optional. Installed apps can still use their local addresses.": "Et domæne er valgfrit. Installerede apps kan fortsat bruge deres lokale adresser.",

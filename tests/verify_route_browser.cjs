@@ -47,6 +47,7 @@ async function check(engine, width) {
         port: 51820,
       },
     ];
+    const seedbox = { enabled: true, profileId:id, publicIp:profiles[0].publicIp, ready:false };
     const assignments = {
       apps: [
         {
@@ -125,7 +126,7 @@ async function check(engine, width) {
             username: "test",
             language: "da",
           },
-          runtime: { enabled: true },
+          runtime: { enabled: true, seedbox },
           profiles,
           "hub-apps": assignments,
           "hub-web-gateway": gateway,
@@ -219,6 +220,20 @@ async function check(engine, width) {
     failed = false;
     await page.evaluate(() => refreshStatus());
     await page.locator(".status.connected").first().waitFor();
+    profiles[0].forwardedPort=null;
+    profiles[0].portPending=true;
+    await page.evaluate(() => refreshStatus());
+    await card.getByText(/afventer en bekræftet port/).waitFor();
+    await card.evaluate((e) => e.scrollIntoView({block:"start"}));
+    await snap("port-afventer");
+    Object.assign(seedbox,{ready:true,dedicatedPort:true,forwardedPort:55001});
+    await page.evaluate(() => refreshStatus());
+    await card.getByText(/separat Proton-port 55001/).waitFor();
+    await snap("port-genoprettet");
+    seedbox.publicIp = "192.0.2.4";
+    profiles[0].publicIp = "192.0.2.5";
+    await page.evaluate(() => refreshStatus());
+    assert.doesNotMatch(await card.textContent(),/55001/);
     assert.deepEqual(errors, []);
     console.log(
       engine,

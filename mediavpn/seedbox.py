@@ -147,6 +147,7 @@ class Seedbox:
         self.status_snapshot = None
         self.error = None
         self.web_gateway = None
+        self.port_recovery = None
         self.seed_project = os.environ.get("MEDIAVPN_MEDIASEED_PROJECT", "mediaseed-preview")
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,80}", self.seed_project):
             raise ValueError("Invalid MediaSeed Compose project")
@@ -170,13 +171,20 @@ class Seedbox:
             return {"enabled": False, "profileId": None}
         return json.loads(self.path.read_text())
 
-    def observed(self, profile):
+    def observed(self, profile, *, reconcile=False):
         value = self.runtime.status(profile)
+        if self.port_recovery is not None and reconcile:
+            self.port_recovery.tick(profile, value)
         lease = self.web_gateway.torrent(profile, value) if self.web_gateway else None
         if lease is not None:
             return {**value, "forwardedPort": lease.get("internalPort") if lease.get("ready") else None,
                     "publicTorrentPort": lease.get("publicPort") if lease.get("ready") else None,
                     "webGateway": True}
+        if self.port_recovery is not None:
+            current = self.port_recovery.report(profile, value)
+            if current:
+                return {**value, "forwardedPort": current["internalPort"],
+                        "publicTorrentPort": current["publicPort"], "dedicatedPort": True}
         return value
 
     def configure(self, profile_id, enabled):
@@ -310,11 +318,13 @@ class Seedbox:
         self.status_snapshot = None
         self.read_cache.clear()
 
-    def stop(self, remove=False):
+    def stop(self, remove=False, *, keep_port=False):
         self.forget_snapshot()
         child = self.child()
         if child:
             self.retire(child, remove)
+        if self.port_recovery is not None and not keep_port:
+            self.port_recovery.stop()
 
     def retire(self, child, remove):
         self.forget_snapshot()
@@ -368,11 +378,11 @@ class Seedbox:
                 self.error = None
                 return
             try:
-                observed = self.observed(settings["profileId"])
+                observed = self.observed(settings["profileId"], reconcile=True)
                 if not observed["healthy"] or not observed["forwardedPort"]:
                     emit(self.runtime, "torrent.blocked", reason="provider_or_forwarded_port_unverified", profile=settings["profileId"],
                          health=observed.get("state"), port=observed.get("forwardedPort"))
-                    self.stop()
+                    self.stop(keep_port=True)
                     self.error = "VPN eller tildelt port er ikke verificeret"
                     return
                 vpn = self.runtime.container(settings["profileId"])
@@ -401,7 +411,7 @@ class Seedbox:
                     return
                 response = self.execute(child, "app/preferences", "GET", {})
                 preferences = json.loads(base64.b64decode(response["body"]))
-                if observed.get("webGateway") and preferences.get("announce_port") != observed["publicTorrentPort"]:
+                if observed.get("publicTorrentPort") and preferences.get("announce_port") != observed["publicTorrentPort"]:
                     emit(self.runtime, "torrent.recreate_requested", reason="public_announce_port_changed", port=observed["publicTorrentPort"],
                          previousPort=preferences.get("announce_port"), **container_fields(child))
                     # libtorrent applies announce_port only at startup. Recreate the
@@ -527,7 +537,7 @@ class Seedbox:
                     samples = json.loads(base64.b64decode(response['body']))
                     preferences = json.loads(base64.b64decode(samples['app/preferences']['body']))
                     verified = preferences.get('current_network_interface') == 'tun0' and preferences.get('listen_port') == observed['internalPort'] and not preferences.get('upnp')
-                    if observed['internalPort'] != observed['forwardedPort']:
+                    if observed.get("dedicatedPort") or observed['internalPort'] != observed['forwardedPort']:
                         verified = verified and preferences.get('announce_port') == observed['forwardedPort']
                     if not verified:
                         raise ValueError('Client binding unavailable')
@@ -559,21 +569,21 @@ class Seedbox:
                     response = self.execute(child, "app/preferences", "GET", {})
                     preferences = json.loads(base64.b64decode(response["body"]))
                     ready = preferences.get("current_network_interface") == "tun0" and preferences.get("listen_port") == observed["forwardedPort"] and not preferences.get("upnp")
-                    if observed.get("webGateway"):
+                    if observed.get("publicTorrentPort"):
                         ready = ready and preferences.get("announce_port") == observed["publicTorrentPort"]
                 except Exception:
                     ready = False
             if not ready:
                 self.forget_snapshot()
-            return {**settings, "ready": ready, "downloadsEnabled": ready, "vpn": "verified" if ready else "unverified", "publicIp": observed["publicIp"], "forwardedPort": observed.get("publicTorrentPort", observed["forwardedPort"]), "internalPort": observed["forwardedPort"], "country": observed.get("country") if ready else None, "checkedAt": observed.get("checkedAt", time.time()), "reason": self.error or (None if ready else "Vaelg og start en VPN-profil med tildelt port")}
+            return {**settings, "dedicatedPort": bool(ready and observed.get("dedicatedPort")), "ready": ready, "downloadsEnabled": ready, "vpn": "verified" if ready else "unverified", "publicIp": observed["publicIp"], "forwardedPort": observed.get("publicTorrentPort", observed["forwardedPort"]), "internalPort": observed["forwardedPort"], "country": observed.get("country") if ready else None, "checkedAt": observed.get("checkedAt", time.time()), "reason": self.error or (None if ready else "Vaelg og start en VPN-profil med tildelt port")}
 
     def generation(self, vpn, observed=None):
         suffix = ":" + hashlib.sha256(json.dumps(self.media_storage, sort_keys=True).encode()).hexdigest()[:16] if self.media_storage else ""
         if self.web_gateway:
             settings = self.settings()
             observed = observed if observed is not None else self.observed(settings["profileId"]) if settings["enabled"] else {}
-            if observed.get("webGateway"):
-                suffix += ":web:" + str(observed.get("forwardedPort")) + ":" + str(observed.get("publicTorrentPort"))
+            if observed.get("publicTorrentPort"):
+                suffix += (":lease:" if observed.get("dedicatedPort") else ":web:") + str(observed.get("forwardedPort")) + ":" + str(observed.get("publicTorrentPort"))
         return vpn.id + ":" + vpn.attrs["State"]["StartedAt"] + suffix
 
     def valid_download_path(self, value):

@@ -151,6 +151,20 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
     relays = ProfileRelays(runtime, data, base, shared)
     web = WebGateway(runtime, data)
     seedbox.web_gateway = web
+
+    if isinstance(runtime, Runtime) and runtime.enabled:
+        from mediavpn.port_recovery import TorrentPort
+
+        def dedicated_port_enabled(identifier):
+            settings = seedbox.settings()
+            if settings.get("enabled") is not True or settings.get("profileId") != identifier:
+                return False
+            with database() as connection:
+                return connection.execute(
+                    "SELECT 1 FROM profiles WHERE id=? AND desired=1 AND port_forwarding=1", (identifier,)
+                ).fetchone() is not None
+
+        seedbox.port_recovery = TorrentPort(runtime, data, web, dedicated_port_enabled)
     web.torrent_enabled = lambda: bool(seedbox.settings()["enabled"] and seedbox.settings()["profileId"] == web.settings()["profileId"])
 
     def start_profile(profile):
@@ -345,7 +359,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
 
     @app.get("/healthz")
     def health():
-        return {"status": "healthy", "version": "0.2.46"}
+        return {"status": "healthy", "version": "0.2.47"}
 
     @app.get("/api/runtime")
     def runtime_status(session=Depends(authorized)):

@@ -1,5 +1,13 @@
 # MediaVPN
 
+## 0.2.47 · Genopret MediaSeeds port
+
+Hvis Gluetun svarer med port 0 på en aktiv, separat Proton-forbindelse, venter MediaVPN 75 sekunder. Appen prøver derefter at forny en særskilt NAT-PMP-port til den valgte MediaSeed-klient. Det kræver en startet profil med portvideresendelse, frisk VPN-status og en bekræftet udgangsadresse. Profilen må ikke være delt med gatewayen. Den normale port får forrang, så snart den er tilbage.
+
+Under **Forbindelser** viser profilen, når MediaSeed bruger en separat port. Et manglende svar fra Gluetun, forkert tunnel, uoverensstemmende adresser, manglende tilladelse eller udløbet måling blokerer klienten. Ingen genstart af WireGuard kræves. Du kan stoppe profilen eller fjerne tilknytningen som før.
+
+Den eksisterende, kildekontrollerede gatewaykomponent kører kun med sin egen indstillingsmappe og statusmappe i profilens netværk. Den fornyer TCP og UDP gennem tun0, kræver samme tildelte offentlige port og fjerner kun sine egne to regler ved ophør. Den har ingen adgang til Docker-soklen, profildata eller mediefiler. Pakken leverer komponenten ved ny installation og opdatering.
+
 ## 0.2.46 · Kontrollér forbindelsen og domænet
 
 Vælg en forbindelse og **Kontrollér rute og håndtryk** som administrator. Profil, observeret udgangs-IP, port og seneste målte WireGuard-håndtryk vises hver for sig. For en tilknyttet MediaSeed spørger vi torrentklientens egen netværksstak om ruten til en dokumentationsadresse. Opslaget sender ingen pakker. Klientens VPN-binding og identitet skal passe både før og efter. Kontrollen ændrer ingen downloadindstillinger og åbner ingen ny tunnel.
@@ -81,7 +89,7 @@ Independent MediaHub-family VPN profile manager, using FjordVPN as a functional 
 - Full IPv4 tunnel, public IP endpoint and a restricted configuration grammar; shell hooks and arbitrary directives rejected.
 - Per-profile Gluetun container with firewall enabled, no published ports, only NET_ADMIN and TUN device.
 - Status requires a running container, a successful Docker healthcheck no older than 90 seconds, live Gluetun control status, public IPv4 and an active tun0 with IPv4. The Gluetun public-IP report is not an independent leak test.
-- Optional Proton NAT-PMP forwarding is a persistent profile setting. Generate the WireGuard profile with NAT-PMP enabled at Proton. Its actual assigned port is read from Gluetun, never assumed from the setting. Changing this setting stops the profile; Start recreates its container if necessary.
+- Optional Proton NAT-PMP forwarding is a persistent profile setting. Generate the WireGuard profile with NAT-PMP enabled at Proton. Its assigned port is read from Gluetun. For a dedicated MediaSeed profile the independent lease above can also verify a replacement port after a confirmed zero response. Changing this setting stops the profile; Start recreates its container if necessary.
 - A bounded supervisor reconciles desired profiles and the selected MediaSeed client every five seconds. It creates a separate qBittorrent container in the selected VPN namespace, binds it to tun0, disables UPnP and synchronizes the assigned port. Missing health or port stops that client. VPN namespace changes recreate it with the same named configuration/download volumes. The original isolated client is retained stopped for rollback.
 - MediaSeed integration uses a separate owner-only token file, not VPN credentials or Docker socket sharing. The machine API only permits a fixed list of torrent operations; no arbitrary Docker commands, paths, WebUI proxy or destructive file removal are accepted. Mount only the token file read-only into MediaSeed and configure MEDIASEED_VPN_URL and MEDIASEED_VPN_TOKEN_FILE.
 - Standard preview saves profiles but cannot start VPNs. The privileged runtime must be deliberately enabled.

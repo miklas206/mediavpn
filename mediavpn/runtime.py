@@ -86,9 +86,11 @@ class Runtime:
                     reason = "tunnel_not_running" if tunnel.get("status") != "running" else "public_egress_not_global_ipv4" if public_ip.version != 4 or not public_ip.is_global else "tunnel_interface_not_ready"
                     if tunnel.get("status") == "running" and public_ip.version == 4 and public_ip.is_global and interface_ready:
                         forwarded_port = None
+                        port_pending = False
                         try:
                             forwarding = self.control(container, "/v1/openvpn/portforwarded")
                             port = forwarding.get("port")
+                            port_pending = type(port) is int and port == 0
                             if type(port) is int and 1 <= port <= 65535:
                                 forwarded_port = port
                         except Exception as error:
@@ -103,7 +105,7 @@ class Runtime:
                             reported = address.get("country")
                             if isinstance(reported, str) and re.fullmatch(r"[A-Za-z][A-Za-z .'-]{1,59}", reported) and reported.lower() not in {"unknown", "n/a", "none"}:
                                 country = reported
-                        return {"state": "connected", "healthy": True, "checkedAt": time.time(), "publicIp": str(public_ip), "forwardedPort": forwarded_port, "country": country or None, "selectedServer": labels.get("org.mediahub.mediavpn.server"), "latencyMs": labels.get("org.mediahub.mediavpn.latency")}
+                        return {"state": "connected", "healthy": True, "checkedAt": time.time(), "publicIp": str(public_ip), "forwardedPort": forwarded_port, **({"portPending": True} if port_pending else {}), "country": country or None, "selectedServer": labels.get("org.mediahub.mediavpn.server"), "latencyMs": labels.get("org.mediahub.mediavpn.latency")}
             self.diagnostics.record("provider.blocked", profile=identifier, reason=reason)
             return {"state": state, "healthy": False, "checkedAt": time.time(), "publicIp": None, "forwardedPort": None}
         except HTTPException:
