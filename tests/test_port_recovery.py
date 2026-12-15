@@ -516,3 +516,64 @@ def test_explicit_error_or_conflicting_grant_cannot_use_retry_window(
         refresh()
     assert not pair.retrying
     assert (pair.deadline, pair.expires_at) == (1060, 2060)
+
+
+@pytest.mark.parametrize("operation", ["send", "recv"])
+def test_refused_datagram_does_not_count_as_a_lost_reply(monkeypatch, operation):
+    monkeypatch.setattr(
+        worker.subprocess, "check_output", lambda *a, **k: b'[{"dev":"tun0"}]'
+    )
+    stream = Mock()
+    stream.__enter__ = Mock(return_value=stream)
+    stream.__exit__ = Mock(return_value=False)
+    getattr(stream, operation).side_effect = ConnectionRefusedError()
+    monkeypatch.setattr(worker.socket, "socket", Mock(return_value=stream))
+    with pytest.raises(worker.PortServiceRefused):
+        worker.exchange(b"request")
+    stream.send.assert_called_once_with(b"request")
+    stream.__exit__.assert_called_once()
+
+
+def test_quick_recheck_is_bounded_and_only_for_a_previously_confirmed_port():
+    refused = worker.PortServiceRefused()
+    retry = worker.RetryDelay()
+    assert [retry.after_failure(refused, False) for _ in range(4)] == [6, 12, 18, 18]
+    retry = worker.RetryDelay()
+    assert retry.after_failure(refused, True) == 0.25
+    assert [retry.after_failure(refused, False) for _ in range(6)] == [
+        0.5,
+        1,
+        6,
+        12,
+        18,
+        18,
+    ]
+
+
+@pytest.mark.parametrize(
+    "error", [worker.MissingReply(), ValueError(), ConnectionRefusedError(), OSError()]
+)
+def test_other_failures_cancel_quick_rechecks(error):
+    retry = worker.RetryDelay()
+    assert retry.after_failure(worker.PortServiceRefused(), True) == 0.25
+    assert retry.after_failure(error, False) == 6
+    assert retry.after_failure(worker.PortServiceRefused(), False) == 12
+    assert worker.RetryDelay().after_failure(error, True) == 6
+
+
+def test_refused_renewal_must_get_an_entirely_new_pair(leased_port):
+    pair, _, address, request, refresh = leased_port
+    request.side_effect = [request.return_value, worker.PortServiceRefused()]
+    with pytest.raises(worker.PortServiceRefused):
+        refresh()
+    assert not pair.retrying
+    request.reset_mock()
+    request.side_effect = [request.return_value, request.return_value]
+    new = worker.Lease()
+    new.refresh(natpmp, 41234, "192.0.2.1", request)
+    assert address.call_count == 3
+    assert [call.args[:4] for call in request.call_args_list] == [
+        (2, 41234, 0, 60),
+        (1, 41234, 43210, 60),
+    ]
+    assert new.public == 43210 and new.remaining() == 60

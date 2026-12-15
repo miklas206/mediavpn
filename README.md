@@ -1,5 +1,11 @@
 # MediaVPN
 
+## 0.2.50 · Ny portkontrol efter afvist forbindelse
+
+Hvis porttjenesten afviser forbindelsen under en fornyelse, lukker porthjælperen straks adgangen for både TCP og UDP. Den kontrollerer derefter VPN-forbindelsen på ny og kræver en frisk tildeling af samme port for begge protokoller, før den åbner igen.
+
+Efter en tidligere bekræftet tildeling kan hjælperen prøve igen efter 0,25, 0,5 og 1 sekund. Ved fortsatte afvisninger stiger ventetiden til 6, 12 og højst 18 sekunder. En afvisning i selve NAT-PMP-svaret giver altid den lange ventetid. Forskellen på en afvist UDP-forbindelse og et manglende svar er beskrevet i [Linux udp(7)](https://man7.org/linux/man-pages/man7/udp.7.html#ERRORS).
+
 ## 0.2.49 · Stabil fornyelse af MediaSeeds port
 
 Ved et manglende svar fra den separate NAT-PMP-port prøver hjælperen igen på den samme VPN-forbindelse. En allerede bekræftet port kan bruges frem til sikkerhedsmargenen på ti sekunder. Først når både TCP og UDP er bekræftet på samme port, får porten en ny udløbstid. Første tildeling kræver fortsat begge svar.

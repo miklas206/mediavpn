@@ -15,6 +15,32 @@ class MissingReply(TimeoutError):
     """The gateway did not answer a request sent on the verified tunnel."""
 
 
+class PortServiceRefused(ConnectionRefusedError):
+    """The UDP service refused a datagram, without a NAT-PMP grant or denial."""
+
+
+class RetryDelay:
+    """Back off after closing access. Never retain a rejected lease here."""
+
+    def __init__(self):
+        self.fast = iter(())
+        self.backoff = 0
+
+    def after_failure(self, error, previously_confirmed):
+        if isinstance(error, PortServiceRefused):
+            # Only a recently working port qualifies for a short recheck.
+            # First setup, explicit NAT-PMP errors and persistent failures
+            # use the normal backoff. Each attempt starts with a blank lease.
+            if previously_confirmed:
+                self.fast = iter((0.25, 0.5, 1.0))
+            delay = next(self.fast, None)
+            if delay is not None:
+                return delay
+        self.fast = iter(())
+        self.backoff = min(self.backoff + 6, 18)
+        return self.backoff
+
+
 RESERVE = 10  # Keep the same safety margin enforced by TorrentPort.report.
 FORBIDDEN = frozenset({8080, 8000, 51820, 51879})
 
@@ -47,11 +73,14 @@ def exchange(packet):
         # each exchange to less than the previous two-second timeout.
         for timeout in (0.25, 0.5, 1.0):
             sock.settimeout(timeout)
-            sock.send(packet)
             try:
-                return sock.recv(64)
-            except TimeoutError:
-                pass
+                sock.send(packet)
+                try:
+                    return sock.recv(64)
+                except TimeoutError:
+                    continue
+            except ConnectionRefusedError as exc:
+                raise PortServiceRefused("NAT-PMP service unavailable") from exc
         raise MissingReply("No NAT-PMP reply on tun0")
 
 
@@ -181,7 +210,7 @@ def main():
 
     pair = Lease()
     last_public = 0
-    failures = 0
+    retry = RetryDelay()
     try:
         # A new worker must never adopt an unrelated listening socket.
         check_unused(inside)
@@ -225,7 +254,7 @@ def main():
                         "expiresAt": min(pair.expires_at, time.time() + remaining),
                     },
                 )
-                failures = 0
+                retry = RetryDelay()
                 stop.wait(
                     max(0.05, min(3, pair.due - time.monotonic(), remaining - RESERVE))
                 )
@@ -238,9 +267,9 @@ def main():
                 subprocess.SubprocessError,
             ) as error:
                 inactive(type(error).__name__)
+                delay = retry.after_failure(error, bool(pair.public))
                 pair = Lease()
-                failures = min(failures + 1, 3)
-                stop.wait(min(6 * failures, 18))
+                stop.wait(delay)
     finally:
         inactive()
         if last_public:
