@@ -210,6 +210,23 @@ async function check(engine, width) {
       .first()
       .evaluate((e) => e.scrollIntoView({ block: "center" }));
     await snap("kontrol");
+    const technical = panel.locator('[data-disclosure="technical"] > summary');
+    const apps = panel.locator('[data-disclosure="apps"] > summary');
+    await technical.focus();
+    const style = await technical.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return {
+        visible: node.matches(":focus-visible") && parseFloat(css.outlineWidth) > 0,
+        extent: Math.max(0, parseFloat(css.outlineWidth) + parseFloat(css.outlineOffset)),
+      };
+    });
+    const first = await technical.boundingBox();
+    const next = await apps.boundingBox();
+    assert.ok(style.visible, "Keyboard focus must remain visible");
+    assert.ok(
+      next.y - first.y - first.height - style.extent >= 3,
+      "The focus ring needs room between gateway disclosures at " + width,
+    );
     await page.locator("#tab-cloudflare").press("ArrowLeft");
     assert.equal(await card.getAttribute("data-selected"), "true");
     failed = true;
@@ -246,7 +263,7 @@ async function check(engine, width) {
 }
 (async () => {
   for (const name of ["chromium", "webkit"])
-    for (const width of [390, 1440]) await check(name, width);
+    for (const width of [390, 1440, 1920]) await check(name, width);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -82,7 +82,7 @@ body > .hub-top > .brand {
 .hub-account .account-panel {
   position: absolute;
   right: 0;
-  top: calc(100% + 6px);
+  top: calc(100% + 12px);
   display: grid;
   gap: 12px;
   width: min(270px, calc(100vw - 32px));
@@ -100,7 +100,7 @@ body > .hub-top > .brand {
 }
 .hub-account a { color: var(--accent); line-height: 2; }
 .hub-account .appearance-choice, .hub-account .upload-theme-picker {
-  display: grid; margin: 0; gap: 6px; max-width: 100%;
+  display: grid; margin: 0; gap: 12px; max-width: 100%;
 }
 .hub-account .account-panel select { width: 100%; max-width: 100%; min-height: 36px; }
 body > footer.hub-foot {
@@ -124,7 +124,7 @@ body > footer.hub-foot {
 }
 @media (max-width: 760px) {
   :root { --app-header-height: 60px; }
-  body > header.hub-top { padding: 8px 12px; gap: 6px; }
+  body > header.hub-top { padding: 9px 12px; gap: 10px; }
   body > .hub-top > .brand { font-size: 17px; gap: 5px; }
   .hub-top > .brand :is(.brand-mark,.mark,img) { width: 26px; height: 26px; }
   .hub-top > .app-hub-back, .hub-account > summary { min-width: 36px; padding: 0 4px; }
@@ -142,12 +142,18 @@ body > footer.hub-foot {
 .hub-account .account-panel #logout { margin: 0; width: 100%; }
 .hub-top[data-app="upload"] .upload-theme-picker { color: inherit; }
 @media (max-width: 760px) {
-  .hub-top[data-app="gpu"] #plex-link { font-size: 12px; padding: 6px; }
+  .hub-top[data-app="gpu"] #plex-link { font-size: 12px; padding: 8px 10px; }
   .hub-top[data-app="gpu"] .brand { font-size: 15px; }
   .hub-top[data-app="gpu"] .long-name { display: none; }
 }
-@media (max-width: 365px) {
+@media (max-width: 410px) {
   .hub-top[data-app="vpn"] .app-hub-back::after { display: none; }
   .hub-top > .app-hub-back .return-name { display: none; }
   body > .hub-top > .brand { font-size: 15px; }
 }
+
+@media (max-width: 355px) {
+  body > header.hub-top { padding-inline: 10px; }
+  .hub-top[data-app="gpu"] .brand .mark { display: none; }
+}
+:root:has(body > .hub-top) { scroll-padding-top: calc(var(--app-header-height) + 18px); }

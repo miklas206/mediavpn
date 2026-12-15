@@ -1,5 +1,10 @@
 # MediaVPN
 
+## 0.2.51 · Mere plads i profil- og domænevisningen
+
+Profilhandlinger, kontomenu og de to afsnit med tekniske oplysninger og apps
+har nu plads til en synlig fokusramme på både telefon og pc.
+
 ## 0.2.50 · Ny portkontrol efter afvist forbindelse
 
 Hvis porttjenesten afviser forbindelsen under en fornyelse, lukker porthjælperen straks adgangen for både TCP og UDP. Den kontrollerer derefter VPN-forbindelsen på ny og kræver en frisk tildeling af samme port for begge protokoller, før den åbner igen.
