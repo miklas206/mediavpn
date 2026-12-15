@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.42 · Aktuel pladsstatus
+
+MediaSeed kan hente en frisk optælling af torrentkøen, når RSS skal reservere plads. SSO og integrationstest kan igen starte uden Docker-klienten. Den administrerede drift kontrollerer fortsat Docker-fejl og afviser ukendte tilstande.
+
 ## 0.2.41 · Verificeret genforbindelse
 
 MediaVPN kontrollerer den valgte VPN-profil og torrentklientens faktiske netværk igen, inden klienten starter efter en udskiftning. Ved uoverensstemmelse ryddes gammel status. Kun den administrerede klient udskiftes. Dens kø, filer og brugerens pauser bevares i de eksisterende datamapper. Det fælles Duck Pond-tema følger også med ved separat opdatering.

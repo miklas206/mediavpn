@@ -11,7 +11,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from docker.errors import NotFound
 from fastapi import HTTPException
 
 from mediavpn.search import READS as SEARCH_READS, WRITES as SEARCH_WRITES, RPC as SEARCH_RPC, validate as validate_search
@@ -326,10 +325,13 @@ class Seedbox:
             if remove:
                 emit(self.runtime, "torrent.remove_requested", **container_fields(child))
                 child.remove(v=False, force=False)
-        except NotFound:
+        except Exception as error:
+            # Load the SDK only on the Docker runtime path. An isolated SSO
+            # or preview process has no Docker client or socket.
+            from docker.errors import NotFound
             # The child may disappear with its provider. Never assume another
             # Docker failure or a different owned child means a successful stop.
-            if self.child() is not None:
+            if not isinstance(error, NotFound) or self.child() is not None:
                 raise
 
     def bound(self, child, vpn, generation):
@@ -711,7 +713,7 @@ class Seedbox:
             key = (path, json.dumps(payload, sort_keys=True))
             # Update admission requires a current transfer count, including
             # starts outside the UI between the advisory and exclusive check.
-            cacheable = method == "GET" and not path.startswith("search/") and path != "rss/torrent" and not (path == "torrents/info" and payload.get("filter") == "downloading")
+            cacheable = method == "GET" and not path.startswith("search/") and path != "rss/torrent" and not (path == "torrents/info" and payload.get("filter") in ("downloading", "all"))
             cached = self.read_cache.get(key) if cacheable else None
             if cached and time.monotonic() - cached[0] < 7:
                 return dict(cached[1])

@@ -126,7 +126,8 @@ def test_only_confirmed_missing_child_is_ignored(tmp_path):
         seed.retire(child, True)
 
 
-def test_update_checks_never_reuse_download_snapshot(tmp_path):
+@pytest.mark.parametrize("selection", ["downloading", "all"])
+def test_update_checks_never_reuse_download_snapshot(tmp_path, selection):
     seed = Seedbox(SimpleNamespace(enabled=True), tmp_path)
     seed.child = lambda: object()
     seed.status = lambda **kw: {"ready": True}
@@ -137,6 +138,6 @@ def test_update_checks_never_reuse_download_snapshot(tmp_path):
         ]
     )
     assert [
-        seed.rpc("torrents/info", "GET", {"filter": "downloading"})["body"]
+        seed.rpc("torrents/info", "GET", {"filter": selection})["body"]
         for _ in range(2)
     ] == ["first", "second"]
