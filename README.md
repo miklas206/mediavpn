@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.48 · Start af porthjælper
+
+Porthjælperen bruger to lokale logfiler på højst 1 MiB hver, så Docker kan starte den med standardkomprimering. Udskiftningen kræver ingen ændring i den valgte VPN-profil.
+
 ## 0.2.47 · Genopret MediaSeeds port
 
 Hvis Gluetun svarer med port 0 på en aktiv, separat Proton-forbindelse, venter MediaVPN 75 sekunder. Appen prøver derefter at forny en særskilt NAT-PMP-port til den valgte MediaSeed-klient. Det kræver en startet profil med portvideresendelse, frisk VPN-status og en bekræftet udgangsadresse. Profilen må ikke være delt med gatewayen. Den normale port får forrang, så snart den er tilbage.

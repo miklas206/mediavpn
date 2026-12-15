@@ -270,7 +270,7 @@ class TorrentPort:
             restart_policy={"Name": "no"},
             pids_limit=24,
             mem_limit="64m",
-            log_config={"Type": "local", "Config": {"max-size": "1m", "max-file": "1"}},
+            log_config={"Type": "local", "Config": {"max-size": "1m", "max-file": "2"}},
         )
         emit(
             self.runtime,

@@ -31,6 +31,11 @@ class Containers:
         assert self.row is None and image == IMAGE
         assert kwargs["read_only"] and kwargs["cap_drop"] == ["ALL"]
         assert kwargs["restart_policy"] == {"Name": "no"}
+        # Docker's local driver enables compression by default and rejects a single file at start.
+        assert kwargs["log_config"] == {
+            "Type": "local",
+            "Config": {"max-size": "1m", "max-file": "2"},
+        }
         assert kwargs["command"][-2:] == [ports.WORKER, kwargs["labels"][ports.LEASE]]
         assert {v["bind"]: v["mode"] for v in kwargs["volumes"].values()} == {
             "/config": "ro",
