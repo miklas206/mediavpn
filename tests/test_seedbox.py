@@ -102,13 +102,13 @@ def test_reconnect_replaces_network_namespace_and_updates_port(tmp_path, saved_l
         controller.path.write_text(json.dumps(state))
     child = SimpleNamespace(labels={"org.mediahub.mediavpn.generation": "old-vpn:old-generation"},
         attrs={"State": {"Running": True}}, reload=lambda: None,
-        stop=lambda **kwargs: events.append("stop old client"), remove=lambda: events.append("remove old container"))
+        stop=lambda **kwargs: events.append("stop old client"), remove=lambda **kwargs: events.append(("remove old container", kwargs)))
     current = [child]
     controller.child = lambda: current[0]
     def create(new_vpn, generation, port):
         events.append(("create", new_vpn.id, generation, port))
         current[0] = SimpleNamespace(labels={"org.mediahub.mediavpn.generation": generation},
-            attrs={"State": {"Running": False}}, reload=lambda: None,
+            attrs={"State": {"Running": False}, "HostConfig": {"NetworkMode": "container:" + new_vpn.id}}, reload=lambda: None,
             start=lambda: current[0].attrs["State"].update(Running=True))
     controller.create = create
     preferences = {"current_network_interface": "tun0", "listen_port": 12345, "upnp": False,
@@ -120,7 +120,7 @@ def test_reconnect_replaces_network_namespace_and_updates_port(tmp_path, saved_l
         return {"body": base64.b64encode(json.dumps(preferences).encode()).decode()}
     controller.execute = execute
     controller.reconcile()
-    assert events == ["stop old client", "remove old container", ("create", "new-vpn", "new-vpn:new-generation", 54321)]
+    assert events == ["stop old client", ("remove old container", {"v":False, "force":False}), ("create", "new-vpn", "new-vpn:new-generation", 54321)]
     controller.reconcile()
     assert ("port updated", 54321) in events
     assert controller.status()["ready"]

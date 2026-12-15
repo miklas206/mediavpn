@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from docker.errors import NotFound
 from fastapi import HTTPException
 
 from mediavpn.search import READS as SEARCH_READS, WRITES as SEARCH_WRITES, RPC as SEARCH_RPC, validate as validate_search
@@ -305,11 +306,19 @@ class Seedbox:
                 raise HTTPException(503, "The saved download limit could not be verified. Refresh after reconnecting the torrent client.") from None
             return {"maxActiveDownloads": applied, "queueingEnabled": True}
 
-    def stop(self, remove=False):
+    def forget_snapshot(self):
         self.status_snapshot = None
         self.read_cache.clear()
+
+    def stop(self, remove=False):
+        self.forget_snapshot()
         child = self.child()
         if child:
+            self.retire(child, remove)
+
+    def retire(self, child, remove):
+        self.forget_snapshot()
+        try:
             child.reload()
             if child.attrs.get("State", {}).get("Running"):
                 emit(self.runtime, "torrent.stop_requested", **container_fields(child))
@@ -317,6 +326,34 @@ class Seedbox:
             if remove:
                 emit(self.runtime, "torrent.remove_requested", **container_fields(child))
                 child.remove(v=False, force=False)
+        except NotFound:
+            # The child may disappear with its provider. Never assume another
+            # Docker failure or a different owned child means a successful stop.
+            if self.child() is not None:
+                raise
+
+    def bound(self, child, vpn, generation):
+        return (child.labels.get("org.mediahub.mediavpn.generation") == generation
+                and child.attrs.get("HostConfig", {}).get("NetworkMode") == "container:" + vpn.id)
+
+    def ensure_startable(self, child, profile, expected, port):
+        # Preparation can take seconds. Bracket a fresh route check with the
+        # exact provider identity including its start time, not its reused name.
+        settings = self.settings()
+        if not settings["enabled"] or settings["profileId"] != profile:
+            raise ValueError("Selected VPN changed")
+        before = self.runtime.container(profile)
+        before.reload()
+        started = before.attrs["State"]["StartedAt"]
+        current = self.observed(profile)
+        provider = self.runtime.container(profile)
+        provider.reload()
+        child.reload()
+        if (not current["healthy"] or current["forwardedPort"] != port
+                or before.id != provider.id or started != provider.attrs["State"]["StartedAt"]
+                or self.generation(provider, current) != expected
+                or not self.bound(child, provider, expected) or self.settings() != settings):
+            raise ValueError("VPN changed during client preparation")
 
     @trace("supervisor", "torrent_reconcile")
     def reconcile(self):
@@ -339,18 +376,22 @@ class Seedbox:
                 vpn.reload()
                 generation = self.generation(vpn, observed)
                 child = self.child()
-                if child and child.labels.get("org.mediahub.mediavpn.generation") != generation:
+                if child:
+                    child.reload()
+                if child and not self.bound(child, vpn, generation):
                     emit(self.runtime, "torrent.recreate_requested", reason="provider_generation_changed",
                          previousGeneration=child.labels.get("org.mediahub.mediavpn.generation"), **container_fields(child))
-                    child.stop(timeout=10)
-                    child.remove()
+                    self.retire(child, True)
                     child = None
                 if child is None:
+                    self.forget_snapshot()
                     emit(self.runtime, "torrent.create_requested", reason="desired_client_missing", port=observed["forwardedPort"])
                     self.create(vpn, generation, observed["forwardedPort"])
                     child = self.child()
                 child.reload()
                 if not child.attrs.get("State", {}).get("Running"):
+                    self.forget_snapshot()
+                    self.ensure_startable(child, settings["profileId"], generation, observed["forwardedPort"])
                     emit(self.runtime, "torrent.start_requested", reason="verified_client_stopped", **container_fields(child))
                     child.start()
                     self.error = "Torrentklienten starter i VPN-netvaerket"
@@ -362,8 +403,7 @@ class Seedbox:
                          previousPort=preferences.get("announce_port"), **container_fields(child))
                     # libtorrent applies announce_port only at startup. Recreate the
                     # owned child with its saved files; never claim a live setting took effect.
-                    child.stop(timeout=10)
-                    child.remove(v=False)
+                    self.retire(child, True)
                     self.create(vpn, generation, observed["forwardedPort"])
                     self.error = "Torrent client is restarting with its separate public port"
                     return
@@ -375,6 +415,7 @@ class Seedbox:
                     raise ValueError("Torrent interface or port not bound")
                 self.error = None
             except Exception as error:
+                self.forget_snapshot()
                 emit(self.runtime, "torrent.reconcile_error", reason="client_verification_failed", **error_fields(error))
                 child = self.child()
                 if child:
@@ -386,7 +427,7 @@ class Seedbox:
                         current_vpn.reload()
                         current_generation = self.generation(current_vpn, current)
                         age = (datetime.now(timezone.utc) - datetime.fromisoformat(state["StartedAt"].replace("Z", "+00:00"))).total_seconds()
-                        if current["healthy"] and current["forwardedPort"] and child.labels.get("org.mediahub.mediavpn.generation") == current_generation and state.get("Running") and 0 <= age < 30:
+                        if current["healthy"] and current["forwardedPort"] and self.bound(child, current_vpn, current_generation) and state.get("Running") and 0 <= age < 30:
                             self.error = "Torrentklienten starter; status er ikke klar"
                             return
                     except Exception:
@@ -508,7 +549,7 @@ class Seedbox:
                 if vpn:
                     vpn.reload()
                     generation = self.generation(vpn, observed)
-                    running = child.attrs.get("State", {}).get("Running", False) and child.labels.get("org.mediahub.mediavpn.generation") == generation
+                    running = child.attrs.get("State", {}).get("Running", False) and self.bound(child, vpn, generation)
             ready = bool(settings["enabled"] and observed["healthy"] and observed["forwardedPort"] and running and not self.error)
             if ready and verify_client:
                 try:
@@ -519,6 +560,8 @@ class Seedbox:
                         ready = ready and preferences.get("announce_port") == observed["publicTorrentPort"]
                 except Exception:
                     ready = False
+            if not ready:
+                self.forget_snapshot()
             return {**settings, "ready": ready, "downloadsEnabled": ready, "vpn": "verified" if ready else "unverified", "publicIp": observed["publicIp"], "forwardedPort": observed.get("publicTorrentPort", observed["forwardedPort"]), "internalPort": observed["forwardedPort"], "country": observed.get("country") if ready else None, "checkedAt": observed.get("checkedAt", time.time()), "reason": self.error or (None if ready else "Vaelg og start en VPN-profil med tildelt port")}
 
     def generation(self, vpn, observed=None):
@@ -666,11 +709,14 @@ class Seedbox:
             if path == "torrents/delete" and payload.get("deleteFiles", "false") not in {"false", "true"}:
                 raise HTTPException(422, "Choose whether download files should be deleted")
             key = (path, json.dumps(payload, sort_keys=True))
-            cached = self.read_cache.get(key) if method == "GET" else None
-            if cached and not path.startswith("search/") and time.monotonic() - cached[0] < 7:
+            # Update admission requires a current transfer count, including
+            # starts outside the UI between the advisory and exclusive check.
+            cacheable = method == "GET" and not path.startswith("search/") and path != "rss/torrent" and not (path == "torrents/info" and payload.get("filter") == "downloading")
+            cached = self.read_cache.get(key) if cacheable else None
+            if cached and time.monotonic() - cached[0] < 7:
                 return dict(cached[1])
             result = self.execute(self.child(), path, method, payload, content)
-            if method == "GET" and path != "rss/torrent" and not path.startswith("search/"):
+            if cacheable:
                 if len(self.read_cache) >= 64:
                     self.read_cache.clear()
                 self.read_cache[key] = (time.monotonic(), result)

@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.41 · Verificeret genforbindelse
+
+MediaVPN kontrollerer den valgte VPN-profil og torrentklientens faktiske netværk igen, inden klienten starter efter en udskiftning. Ved uoverensstemmelse ryddes gammel status. Kun den administrerede klient udskiftes. Dens kø, filer og brugerens pauser bevares i de eksisterende datamapper. Det fælles Duck Pond-tema følger også med ved separat opdatering.
+
 ## 0.2.40 · Tilføj fra søgeresultater
 
 MediaSeed kan åbne et søgeresultat, selv når qBittorrents plugin svarer med et magnetlink efter opslag på en detaljeside. Kontrollen af magnetens hash, søgningens ejer, den midlertidige torrentfil og den valgte VPN-rute gælder fortsat. Brugeren bekræfter altid tilføjelsen i MediaSeed.
