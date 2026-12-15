@@ -252,4 +252,62 @@ def test_actual_session_reads_only_metadata_from_synthetic_loopback(tmp_path):
     handle.connect_peer(("127.0.0.1", seed.listen_port()))
     result = peer_measurement.observe(handle, seconds=5)
     assert result["status"] == "seeder" and result["percent"] == 100
+    check = peer_measurement.observe_many([handle], seconds=2)[0]
+    assert check["status"] == "seeder" and check["fileCount"] == 1
+    assert check["files"] == [{"path": "synthetic.bin", "size": len(payload)}]
+    assert not check["truncated"]
     assert handle.status().total_payload_download == 0 and not list(target.iterdir())
+
+
+def test_shared_deadline_filtered_manifest_and_private_torrent():
+    storage = Mock(flag_pad_file=1, flag_symlink=2)
+    storage.num_files.return_value = 518
+    storage.file_flags.side_effect = lambda i: (1, 2)[i] if i <= 1 else 0
+    storage.file_path.side_effect = lambda i: "../x" if i == 2 else "album/file-" + str(i)
+    storage.file_size.return_value = 100
+    info = Mock()
+    info.files.return_value = storage
+    info.priv.return_value = False
+    public, private = Mock(), Mock()
+    for handle in (public, private):
+        handle.status.return_value = SimpleNamespace(
+            total_payload_download=0, has_metadata=True, num_seeds=1
+        )
+    public.torrent_file.return_value = info
+    private.torrent_file.return_value.priv.return_value = True
+    a, b = peer_measurement.observe_many([public, private], seconds=1)
+    assert a["fileCount"] == 516 and a["truncated"] and len(a["files"]) == 512
+    assert a["files"][0]["path"] == "album/file-3"
+    assert b["reason"] == "private" and "files" not in b
+    private.pause.assert_called_once()
+    public.status.return_value.total_payload_download = 1
+    with pytest.raises(RuntimeError):
+        peer_measurement.observe_many([public])
+
+
+def test_batch_frame_stream_does_not_log_names_and_validates_generation(provider):
+    import struct
+    box, docker, helper, vpn = provider
+    stream = helper.attach_socket.return_value
+    rows = [{"status": "complete", "percent": 100, "fileCount": 1,
+             "files": [{"path": "film.mkv", "size": 42, "extra": "never"}]},
+            {"status": "unknown", "reason": "timeout"}]
+    wire = json.dumps(rows).encode() + b"\n"
+    blob = b"".join(struct.pack(">BxxxI", 1, len(chunk)) + chunk for chunk in (wire[:9], wire[9:]))
+    topics = {"hashes": [TOPIC, "d" * 64]}
+    stream._sock.recv.side_effect = [blob[:4], TimeoutError, blob[4:30], blob[30:]]
+    reply = box.rpc("search/probes", "POST", topics)
+    a, b = json.loads(base64.b64decode(reply["body"]))["observations"]
+    assert a["files"] == [{"path": "film.mkv", "size": 42}] and a["percent"] == 100
+    assert b["reason"] == "timeout" and a["durationMs"] == b["durationMs"]
+    assert docker.containers.run.call_count == 1
+    args = docker.containers.run.call_args.kwargs
+    assert args["log_config"] == {"type": "none"} and args["command"] == ["--batch"]
+    assert TOPIC not in str(args)
+    helper.logs.assert_not_called()
+    stream.close.assert_called_once()
+    helper.kill.assert_called_once()
+    stream._sock.recv.side_effect = [struct.pack(">BxxxI", 1, 2**27)]
+    reply = box.rpc("search/probes", "POST", topics)
+    assert all(v["reason"] == "unavailable" for v in json.loads(base64.b64decode(reply["body"]))["observations"])
+    assert helper.kill.call_count == 2

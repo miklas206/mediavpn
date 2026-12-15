@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.45 · Søgning med filter og fillister
+
+MediaSeed kan sortere op til 10.000 søgeresultater og vælge et minimum af seedere, inden den aktuelle side vises. Et resultat kontrolleres mod den oprindelige kilde inden tilføjelse. Højst seks offentlige emner deler én kort, isoleret måling gennem VPN. Feltet med filer viser kun navne og størrelser fra modtagne metadata. Det midlertidige svar sendes til MediaSeed uden at skrive filnavne i Docker-loggen. Private kilder springes over. Aktiviteten henter ingen fildata og ændrer ikke køen.
+
 ## 0.2.44 · Skrivebeskyttet måling
 
 Hjælpecontaineren får den offentlige identifikator gennem standardinput. Docker afviste filoverførsel til en skrivebeskyttet container, også når destinationen var midlertidigt lager. Den nye vej bevarer skrivebeskyttelsen og fjerner målingen efter brug.

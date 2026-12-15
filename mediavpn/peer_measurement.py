@@ -97,35 +97,89 @@ def tunnel_session(lt):
     return session
 
 
-def observe(handle, seconds=SECONDS):
+def valid_group(values):
+    return (
+        isinstance(values, list) and 1 <= len(values) <= 6
+        and all(isinstance(v, str) and TOPIC.fullmatch(v) and v.strip("0") for v in values)
+        and len(set(values)) == len(values)
+    )
+
+
+def manifest(info):
+    storage = info.files()
+    result = []
+    remaining, total = 96 * 1024, 0
+    for i in range(storage.num_files()):
+        if storage.file_flags(i) & (storage.flag_pad_file | storage.flag_symlink):
+            continue
+        total += 1
+        if remaining <= 0 or len(result) >= 512:
+            continue
+        path = storage.file_path(i)
+        if (len(path) > 1024 or any(p in {"", ".", ".."} for p in path.split("/"))
+                or re.search(r"[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|^[a-zA-Z]:", path)):
+            continue
+        entry = {"path": path, "size": storage.file_size(i)}
+        remaining -= len(json.dumps(entry)) + 2
+        if remaining >= 0:
+            result.append(entry)
+    return {"files": result, "fileCount": total, "truncated": total != len(result)}
+
+
+def observe_many(handles, seconds=SECONDS, include_files=True):
+    # All observations share the same deadline. A missing reply for one hash
+    # cannot delay the rest by another full observation period.
     deadline = time.monotonic() + seconds
-    result = {"status": "unknown", "reason": "timeout"}
-    while time.monotonic() < deadline:
-        status = handle.status()
-        if status.total_payload_download:
-            raise RuntimeError("Unexpected payload")
-        if status.has_metadata:
+    results = [{"status": "unknown", "reason": "timeout"} for _ in handles]
+    remaining = set(range(len(handles)))
+    metadata = {}
+    while remaining and time.monotonic() < deadline:
+        for index in tuple(remaining):
+            handle = handles[index]
+            status = handle.status()
+            if status.total_payload_download:
+                raise RuntimeError("Unexpected payload")
+            if not status.has_metadata:
+                continue
+            if index not in metadata:
+                info = handle.torrent_file()
+                if info.priv():
+                    handle.pause()
+                    remaining.remove(index)
+                    results[index] = {"status": "unknown", "reason": "private"}
+                    continue
+                metadata[index] = manifest(info) if include_files else {}
             if status.num_seeds > 0:
-                return {"status": "seeder", "percent": 100, "seeds": status.num_seeds}
-            if status.num_peers:
-                result = coverage(handle.piece_availability())
-                if result["status"] == "complete":
-                    return result
-        time.sleep(0.25)
-    return result
+                results[index] = {"status": "seeder", "percent": 100, "seeds": status.num_seeds}
+            elif status.num_peers:
+                results[index] = coverage(handle.piece_availability())
+            if results[index]["status"] in {"complete", "seeder"}:
+                remaining.remove(index)
+        if remaining:
+            time.sleep(0.25)
+    return [{**row, **metadata.get(i, {})} for i, row in enumerate(results)]
+
+
+def observe(handle, seconds=SECONDS):
+    return observe_many([handle], seconds, include_files=False)[0]
 
 
 def main():
+    batch = sys.argv[1:] == ["--batch"]
     signal.alarm(SECONDS + 11)
     try:
         import libtorrent as lt
 
         signal.alarm(6)
-        topic = sys.stdin.buffer.readline(66).decode("ascii").removesuffix("\n")
+        raw = sys.stdin.buffer.readline(1024).decode("ascii").removesuffix("\n")
+        topics = json.loads(raw) if batch else [raw]
+        if not valid_group(topics):
+            raise ValueError("Invalid topics")
         signal.alarm(SECONDS + 8)
-        item = parameters(lt, topic)
+        items = [parameters(lt, topic) for topic in topics]
         session = tunnel_session(lt)
-        result = observe(session.add_torrent(item))
+        handles = [session.add_torrent(item) for item in items]
+        result = observe_many(handles) if batch else observe(handles[0])
         session.pause()
     except (
         OSError,
@@ -137,7 +191,7 @@ def main():
         AttributeError,
     ):
         result = {"status": "unknown", "reason": "unavailable"}
-    # The controller polls the single public line and removes this container.
+    # The controller receives one bounded response and removes the container.
     # Auto-removal and the alarm also cover a lost controller.
     print(json.dumps(result), flush=True)
     time.sleep(4)

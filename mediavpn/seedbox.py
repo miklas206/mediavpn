@@ -636,9 +636,9 @@ class Seedbox:
                 raise HTTPException(422, "Invalid RSS feed path")
         if path.startswith("search/"):
             validate_search(path, method, payload)
-            if path == "search/probe":
+            if path in ("search/probe", "search/probes"):
                 from mediavpn.availability import probe
-                return probe(self, payload["hash"])
+                return probe(self, payload["hash" if path == "search/probe" else "hashes"])
         elif method == "POST":
             fields = {
                 "torrents/add": {"urls", "stopped", "paused", "savepath", "ratioLimit", "seedingTimeLimit", "shareLimitAction", "category", "tags", "downloadPath", "useDownloadPath", "autoTMM", "skip_checking"},

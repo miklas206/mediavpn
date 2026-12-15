@@ -1,9 +1,11 @@
 """Restricted access to qBittorrent's native search plugins inside its VPN client."""
 import re
+
+from .peer_measurement import valid_group
 from fastapi import HTTPException
 
-READS = {'search/plugins', 'search/results'}
-WRITES = {'search/start', 'search/stop', 'search/delete', 'search/bootstrap', 'search/reset', 'search/resolve', 'search/probe', 'search/enablePlugin'}
+READS = {'search/plugins', 'search/results', 'search/ranked'}
+WRITES = {'search/start', 'search/stop', 'search/delete', 'search/bootstrap', 'search/reset', 'search/resolve', 'search/probe', 'search/probes', 'search/resolveChecked', 'search/enablePlugin'}
 
 
 def validate(path, method, payload):
@@ -12,7 +14,9 @@ def validate(path, method, payload):
         'search/start': {'pattern', 'plugins', 'category'},
         'search/results': {'id', 'offset', 'limit'},
         'search/stop': {'id'}, 'search/delete': {'id'},
-        'search/probe': {'hash'},
+        'search/probe': {'hash'}, 'search/probes': {'hashes'},
+        'search/resolveChecked': {'id', 'offset', 'key'},
+        'search/ranked': {'id', 'offset', 'limit', 'sort', 'direction', 'minSeeders'},
         'search/resolve': {'id', 'offset'}, 'search/enablePlugin': {'names', 'enable'},
     }
     if path not in fields or method != ('GET' if path in READS else 'POST') or set(payload) != fields[path]:
@@ -20,6 +24,17 @@ def validate(path, method, payload):
     for key in ('id', 'offset', 'limit'):
         if key in payload and (type(payload[key]) is not int or not 0 <= payload[key] <= (50 if key == 'limit' else 10000 if key == 'offset' else 2147483647)):
             raise HTTPException(422, 'Invalid search page')
+    if path == 'search/ranked':
+        if (payload['sort'] not in ('seeders', 'leechers', 'size', 'name', 'source', 'original')
+                or payload['direction'] not in ('asc', 'desc')
+                or type(payload['minSeeders']) is not int or not 0 <= payload['minSeeders'] <= 9999999
+                or not payload['limit']):
+            raise HTTPException(422, 'Invalid search filter')
+    if path == 'search/probes' and not valid_group(payload['hashes']):
+        raise HTTPException(422, 'Invalid observation group')
+    if path == 'search/resolveChecked' and (not isinstance(payload['key'], str)
+            or not re.fullmatch('[a-f0-9]{64}', payload['key'])):
+        raise HTTPException(422, 'Invalid search result key')
     if path == 'search/probe' and (not isinstance(payload['hash'], str)
             or not re.fullmatch(r'[a-f0-9]{40}(?:[a-f0-9]{24})?', payload['hash']) or not payload['hash'].strip('0')):
         raise HTTPException(422, 'Invalid observation topic')
@@ -55,12 +70,63 @@ def native_search(path,payload,send):
             source='https://raw.githubusercontent.com/qbittorrent/search-plugins/b67ae21eee8ed26715f31c0c33619dc606dd5f8e/nova3/engines/'+name+'.py'
             send('search/installPlugin',urllib.parse.urlencode({'sources':source}).encode())
         return output({'plugins':read('search/plugins'),'requested':missing})
-    if path=='search/resolve':
+    def fingerprint(row):
+        # Exclude changing counts. A different file, provider, size or URL must be reviewed again.
+        import hashlib
+        identity=[row.get(k) for k in ('fileName','siteUrl','fileSize','engineName','fileUrl')]
+        return hashlib.sha256(json.dumps(identity,separators=(',',':')).encode()).hexdigest()
+    if path=='search/ranked':
+        def number(value):
+            if type(value) is int and 0<=value<2**63:return value
+            if isinstance(value,str) and re.fullmatch('[0-9]{1,18}',value):return int(value)
+            return None
+        def value(row):
+            if field=='index':return row['index']
+            v=row.get(field)
+            return v.casefold() if isinstance(v,str) else v
+        field={'seeders':'nbSeeders','leechers':'nbLeechers','size':'fileSize',
+               'name':'fileName','source':'siteUrl','original':'index'}[payload['sort']]
+        offset,limit,minimum=payload['offset'],payload['limit'],payload['minSeeders']
+        selected=[]; missing=[]; scanned=0; total=0
+        # Work inside the existing, authenticated client. Only the requested page
+        # crosses the service boundary. Limit memory even on malformed plugins.
+        for _ in range(24):
+            page=read('search/results',{'id':payload['id'],'offset':scanned,'limit':500})
+            rows=page.get('results',[])[:min(500,10000-scanned)]
+            total=max(number(page.get('total')) or 0,scanned+len(rows))
+            for raw in rows:
+                idx=scanned;scanned+=1
+                seeds=number(raw.get('nbSeeders'))
+                if minimum and (seeds is None or seeds<minimum):continue
+                item={'index':idx,'key':fingerprint(raw),'fileName':str(raw.get('fileName',''))[:500],
+                      'siteUrl':str(raw.get('siteUrl',''))[:500],'engineName':str(raw.get('engineName',''))[:80],
+                      'publicPlugin':raw.get('engineName') in catalog,'fileSize':number(raw.get('fileSize')),
+                      'nbSeeders':seeds,'nbLeechers':number(raw.get('nbLeechers'))}
+                # Share just the exact topic(s) with MediaSeed for fast checks.
+                # The full source including trackers is resolved again for add.
+                link=raw.get('fileUrl','')
+                if item['publicPlugin'] and isinstance(link,str) and link.startswith('magnet:?') and len(link)<=8192:
+                    try:
+                        topics=urllib.parse.parse_qs(urllib.parse.urlsplit(link).query,max_num_fields=100).get('xt',[])
+                        if 1<=len(topics)<=2 and all(re.fullmatch(
+                            r'urn:btih:(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})|urn:btmh:1220[a-fA-F0-9]{64}',t) for t in topics):
+                            item['topicMagnet']='magnet:?'+urllib.parse.urlencode([('xt',t) for t in topics])
+                    except ValueError:pass
+                (missing if value(item) in (None,'') else selected).append(item)
+            if not rows or scanned>=min(total,10000):break
+        selected.sort(key=value,reverse=payload['direction']=='desc')
+        selected.extend(missing)
+        return output({'results':selected[offset:offset+limit],'total':len(selected),
+                       'unfiltered':total,'truncated':scanned<total,'status':page.get('status')})
+    if path in ('search/resolve','search/resolveChecked'):
         result=read('search/results',{'id':payload['id'],'offset':payload['offset'],'limit':1})
         rows=result.get('results',[])
         if len(rows)!=1:raise ValueError('Search result expired')
         row=rows[0];link=row.get('fileUrl','')
         public={'name':str(row.get('fileName',''))[:500],'siteUrl':str(row.get('siteUrl',''))[:500]}
+        if path=='search/resolveChecked':
+            if fingerprint(row)!=payload['key']:return output({'changed':True})
+            public['key']=payload['key']
         if row.get('engineName') in catalog:public['publicPlugin']=True
         def magnet_result(value):
             if len(value)>8192 or any(ord(char)<32 for char in value):
