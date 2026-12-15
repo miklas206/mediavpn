@@ -1,11 +1,9 @@
 """A search observation never joins the user's queue or mounts user data."""
 
 import base64
-import io
 import json
 import re
 import socket
-import tarfile
 import time
 from contextlib import suppress
 
@@ -59,17 +57,18 @@ def current(client, identifier, execute):
 
 
 def send_topic(helper, identifier):
-    # Delivered into private tmpfs. Docker never receives the hash as a label,
+    # Keep the root filesystem read-only. An observation topic is never a
     # command-line argument, build input, environment variable or log message.
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as archive:
-        entry = tarfile.TarInfo("observation")
-        entry.size = len(identifier)
-        entry.mode = 0o400
-        entry.uid = entry.gid = 1000
-        archive.addfile(entry, io.BytesIO(identifier.encode("ascii")))
-    if not helper.put_archive("/tmp", buf.getvalue()):
-        raise RuntimeError("Observation not delivered")
+    stream = helper.attach_socket(
+        params={"stdin": 1, "stdout": 0, "stderr": 0, "stream": 1}
+    )
+    try:
+        channel = getattr(stream, "_sock", stream)
+        channel.settimeout(4)
+        channel.sendall((identifier + "\n").encode("ascii"))
+        channel.shutdown(socket.SHUT_WR)
+    finally:
+        stream.close()
 
 
 def helper_image(client):
@@ -98,6 +97,7 @@ def sample(client, vpn_id, identifier, still_ready):
         network_mode="container:" + vpn_id,
         user="1000:1000",
         read_only=True,
+        stdin_open=True,
         tmpfs={"/tmp": "rw,nosuid,nodev,noexec,size=8m,mode=1777"},
         cap_drop=["ALL"],
         security_opt=["no-new-privileges:true"],

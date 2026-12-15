@@ -1,9 +1,7 @@
 """Simulated provider control plus an isolated loopback metadata exchange."""
 
 import base64
-import io
 import json
-import tarfile
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -45,7 +43,7 @@ def provider(tmp_path, monkeypatch):
     monkeypatch.setattr(availability.socket, "gethostname", lambda: "e" * 12)
     helper = docker.containers.run.return_value
     helper.logs.return_value = b'{"status":"partial","percent":64,"private":"internal"}'
-    helper.put_archive.return_value = True
+    helper.attach_socket.side_effect = None
     box = Seedbox(runtime, tmp_path)
     box.status = Mock(return_value={"ready": True, "profileId": PROFILE})
     box.execute = Mock(return_value=encoded([]))
@@ -84,14 +82,13 @@ def test_tunnel_private_tmp_and_bounded_result(provider):
     assert create.kwargs["cap_drop"] == ["ALL"] and create.kwargs["user"] == "1000:1000"
     assert "volumes" not in create.kwargs and "environment" not in create.kwargs
     assert TOPIC not in str(create)
-    folder, content = helper.put_archive.call_args.args
-    assert folder == "/tmp"
-    with tarfile.open(fileobj=io.BytesIO(content)) as archive:
-        assert archive.getnames() == ["observation"]
-        entry = archive.next() or archive.getmember("observation")
-        assert (
-            entry.mode == 0o400 and archive.extractfile(entry).read().decode() == TOPIC
-        )
+    assert create.kwargs["stdin_open"] is True
+    args = helper.attach_socket.call_args.kwargs
+    assert args["params"]["stdin"] == 1 and args["params"]["stream"] == 1
+    stream = helper.attach_socket.return_value
+    stream._sock.sendall.assert_called_once_with((TOPIC + "\n").encode())
+    stream.close.assert_called_once()
+    helper.put_archive.assert_not_called()
     helper.kill.assert_called_once()
 
 
@@ -118,10 +115,10 @@ def test_bad_delivery_and_another_concurrent_check_never_touch_client(provider):
     with box.probe_slot:
         assert call(box)["reason"] == "busy"
     docker.containers.run.assert_not_called()
-    helper.put_archive.return_value = False
+    helper.attach_socket.side_effect = OSError("Socket unavailable")
     assert call(box)["reason"] == "unavailable"
     helper.kill.assert_called_once()
-    helper.put_archive.return_value = True
+    helper.attach_socket.side_effect = None
     helper.logs.return_value = b"not JSON"
     assert call(box)["status"] == "unknown"
     assert helper.kill.call_count == 2

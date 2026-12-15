@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.44 · Skrivebeskyttet måling
+
+Hjælpecontaineren får den offentlige identifikator gennem standardinput. Docker afviste filoverførsel til en skrivebeskyttet container, også når destinationen var midlertidigt lager. Den nye vej bevarer skrivebeskyttelsen og fjerner målingen efter brug.
+
 ## 0.2.43 · Tilgængelighed fra MediaSeeds søgning
 
 En bruger kan undersøge et offentligt søgeresultat, før det tilføjes. MediaVPN kontrollerer først klienten og tunnelen. Hvis der ikke er en aktuel observation i klienten, starter en kortvarig hjælpecontainer fra MediaVPNs eget image. Den deler kun tunnelens netværk, bruger tun0 og har ingen mediemapper, ingen Docker-socket og ingen gemte profiler. En søgning i det offentlige DHT-netværk kan vise den offentlige torrents identifikator til andre deltagere via VPN. Private torrentfiler sendes ikke til denne måling.

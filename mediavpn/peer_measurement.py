@@ -4,8 +4,8 @@ import json
 import re
 import signal
 import socket
+import sys
 import time
-from pathlib import Path
 
 SECONDS = 16
 TOPIC = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -120,12 +120,9 @@ def main():
     try:
         import libtorrent as lt
 
-        target = Path("/tmp/observation")
-        deadline = time.monotonic() + 5
-        while not target.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        topic = target.read_text("ascii")
-        target.unlink()
+        signal.alarm(6)
+        topic = sys.stdin.buffer.readline(66).decode("ascii").removesuffix("\n")
+        signal.alarm(SECONDS + 8)
         item = parameters(lt, topic)
         session = tunnel_session(lt)
         result = observe(session.add_torrent(item))
