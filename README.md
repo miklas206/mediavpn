@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.55 · Stabile knapper
+
+Knapperne skifter farve, når du peger på dem. De bliver på plads, også når du rammer helt ude på kanten.
+
 ## 0.2.54 · Navigation og forbindelser
 
 Logoet står til venstre i topbjælken, og linket til MediaHub er samlet med de øvrige handlinger. På telefonen deler profilens navn og status en linje, når der er plads.

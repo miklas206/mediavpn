@@ -73,14 +73,14 @@ body { isolation: isolate; }
 :root[data-reduced-motion="true"] body::before { animation: none; }
 
 /* Interaction is part of each theme: shape, depth, motion and feedback. */
-:root[data-look] { --control-radius: 8px; --control-speed: 160ms; --control-ease: ease-out; --hover-y: 0px; --press-scale: .985; --toast-enter: feedback-glass; --dialog-enter: dialog-glass; }
+:root[data-look] { --control-radius: 8px; --control-speed: 160ms; --control-ease: ease-out; --press-scale: .985; --toast-enter: feedback-glass; --dialog-enter: dialog-glass; }
 :root[data-look]:not([data-look="classic"]) :is(button, .button, .hub-card-action) { border-radius: var(--control-radius); transition: transform var(--control-speed) var(--control-ease), background-color var(--control-speed), border-color var(--control-speed), box-shadow var(--control-speed); }
-:root[data-look]:not([data-look="classic"]) button:enabled:hover { transform: translateY(var(--hover-y)); border-color: var(--accent-line); }
+/* Moving a hovered edge can repeatedly drop and regain the pointer. */
+:root[data-look]:not([data-look="classic"]) button:enabled:hover { border-color: var(--accent-line); }
 :root[data-look]:not([data-look="classic"]) button:enabled:active { transform: translateY(1px) scale(var(--press-scale)); }
 :root[data-look]:not([data-look="classic"]) :is(button, a, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-:root[data-look="midnight-glass"] { --hover-y: -1px; }
 :root[data-look="midnight-glass"] button.primary { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, white), var(--accent)); box-shadow: inset 0 1px #fff3; }
-:root[data-look="soft-orbit"] { --control-radius: 14px; --control-speed: 240ms; --control-ease: cubic-bezier(.2,.8,.2,1); --hover-y: -2px; --press-scale: .96; --toast-enter: feedback-soft; --dialog-enter: dialog-soft; }
+:root[data-look="soft-orbit"] { --control-radius: 14px; --control-speed: 240ms; --control-ease: cubic-bezier(.2,.8,.2,1); --press-scale: .96; --toast-enter: feedback-soft; --dialog-enter: dialog-soft; }
 :root[data-look="soft-orbit"] button:enabled:hover { box-shadow: 0 5px 12px #33245c16; }
 :root[data-look="soft-orbit"] :is(#message, .notification-popup) { border: 0; box-shadow: 0 10px 28px #33245c20; }
 :root[data-look="precision-terminal"] { --control-radius: 3px; --control-speed: 70ms; --press-scale: 1; --toast-enter: feedback-terminal; --dialog-enter: feedback-terminal; }
@@ -88,7 +88,7 @@ body { isolation: isolate; }
 :root[data-look="precision-terminal"] button:enabled:hover { background: var(--accent-bg); box-shadow: inset 0 -2px var(--accent); }
 :root[data-look="precision-terminal"] button.primary:enabled:hover { color: var(--accent); }
 :root[data-look="precision-terminal"] :is(#message, .notification-popup) > svg { border-radius: 3px; }
-:root[data-look="floating-layers"] { --control-radius: 11px; --control-speed: 220ms; --hover-y: -2px; --toast-enter: feedback-float; --dialog-enter: dialog-float; }
+:root[data-look="floating-layers"] { --control-radius: 11px; --control-speed: 220ms; --toast-enter: feedback-float; --dialog-enter: dialog-float; }
 :root[data-look="floating-layers"] button { box-shadow: 0 3px 0 #0002, inset 0 1px #fff1; }
 :root[data-look="floating-layers"] button:enabled:hover { box-shadow: 0 6px 14px #0003, inset 0 1px #fff2; }
 :root[data-look="floating-layers"] button:enabled:active { box-shadow: 0 1px 0 #0002; }
