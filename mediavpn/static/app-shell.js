@@ -22,12 +22,12 @@
     button.append(icon(paths[button.dataset.view||button.dataset.vpnTab]||paths.apps),label);
   }
   const back=document.createElement('a');back.className='app-hub-back';back.hidden=true;
-  const backLabel=document.createElement('span');back.append(icon('<path d="m10 6-6 6 6 6M4 12h16"/>'),backLabel);header.prepend(back);
+  const backLabel=document.createElement('span');back.append(icon('<path d="m10 6-6 6 6 6M4 12h16"/>'),backLabel);header.querySelector('.brand').after(back);
 
   const placeholder = document.createComment('app navigation'); nav.before(placeholder);
   const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'app-navigation-toggle';
   toggle.textContent = '☰'; toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls','app-navigation');
-  nav.id = 'app-navigation'; header.insertBefore(toggle, header.querySelector('.brand'));
+  nav.id = 'app-navigation'; back.before(toggle);
   const control = document.createElement('label'); control.className = 'app-navigation-setting';
   const caption = document.createElement('span'), select = document.createElement('select');
   const choices = [['follow-hub','Follow MediaHub'],['sidebar','Sidebar'],['topbar','Top navigation'],['dock-top','Top dock'],['dock-bottom','Bottom dock'],['launcher','Compact menu']];
@@ -39,20 +39,32 @@
   const valid = value => choices.some(([id]) => id === value && id !== 'follow-hub');
   const text = value => globalThis.MediaAppI18n?.t(value) || value;
   function close() {root.dataset.navigationOpen='false';toggle.setAttribute('aria-expanded','false');}
+  // Keep the keyboard sequence in the same order as the visible header.
+  const secondRow = matchMedia('(max-width: 900px)');
+  function placeNavigation() {
+    const top = root.dataset.appNavigation === 'topbar';
+    const parent = top ? header : placeholder.parentNode;
+    const before = top ? (secondRow.matches ? null : back) : placeholder.nextSibling;
+    if (nav === before || (nav.parentNode === parent && nav.nextSibling === before)) return;
+    const focused = nav.contains(document.activeElement) ? document.activeElement : null;
+    parent.insertBefore(nav, before);
+    focused?.focus({preventScroll:true});
+  }
+  secondRow.addEventListener('change', placeNavigation);
   function apply() {
     backLabel.textContent=text('Back to MediaHub');back.title=text('Back to MediaHub');back.setAttribute('aria-label',back.title);
     let hubUrl=null;try{const url=new URL(identity?.hubHomeUrl);if(identity?.managed&&url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/')hubUrl=url.href;}catch{}
     back.hidden=!hubUrl||document.querySelector('#workspace').hidden;if(hubUrl)back.href=hubUrl;else back.removeAttribute('href');
     const override = identity?.managed ? identity.navigationOverride : local;
     const value = valid(override) ? override : valid(identity?.appearance?.navigation) ? identity.appearance.navigation : 'topbar';
+    const changed = root.dataset.appNavigation !== value;
     root.dataset.appNavigation = value;
     select.value = valid(override) ? override : 'follow-hub';
     select.disabled = saving;
     caption.textContent = text('Navigation layout'); toggle.setAttribute('aria-label',text('Open navigation'));
     for (const option of select.options) option.textContent = text(option.dataset.label);
-    if (value === 'topbar') header.insertBefore(nav, header.querySelector('.app-settings-button'));
-    else placeholder.parentNode.insertBefore(nav,placeholder.nextSibling);
-    close();
+    placeNavigation();
+    if (changed) close();
   }
   toggle.onclick = () => {const open=root.dataset.navigationOpen!=='true';root.dataset.navigationOpen=String(open);toggle.setAttribute('aria-expanded',String(open));};
   nav.addEventListener('click', event => {if(event.target.closest('button')) close();});

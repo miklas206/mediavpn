@@ -32,7 +32,7 @@ body { font-size: 1rem; }
 :root[data-app-navigation="launcher"] .app-navigation-toggle { display: inline-flex; }
 :root[data-app-navigation="launcher"] #app-navigation { display: none; position: fixed; top: 64px; left: 16px; padding: 12px; flex-direction: column; align-items: stretch; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; z-index: 24; }
 :root[data-app-navigation="launcher"][data-navigation-open="true"] #app-navigation { display: flex; }
-:root[data-app-navigation="topbar"] .topbar #app-navigation { margin: 0 auto; padding: 0; border: 0; flex-wrap: nowrap; overflow-x: auto; }
+:root[data-app-navigation="topbar"] .topbar #app-navigation { margin: 0 auto; padding: 0; border: 0; flex-wrap: nowrap; overflow: visible; }
 @media (max-width: 1100px) { #torrents > .seed-rich-row.torrent { grid-template-columns: 52px minmax(0,2fr) minmax(120px,1fr) 70px; } }
 @media (max-width: 900px) {
  .topbar { padding-inline: 16px; gap: 8px; }.topbar .brand span { display: none; }.topbar .brand strong { font-size: 1.1rem; }

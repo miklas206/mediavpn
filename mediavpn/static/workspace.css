@@ -134,3 +134,38 @@ dialog::backdrop { backdrop-filter: blur(7px); }
   cursor: pointer;
 }
 #web-gateway details[data-disclosure][open] > summary { margin-bottom: 10px; }
+
+/* Use the space beside the title for connection state and actions. */
+@media(max-width:760px) {
+  :root[data-app-kind=vpn] #workspace {padding-inline:clamp(10px,2.7vw,16px);padding-bottom:28px}
+  :root[data-app-kind=vpn]:not([data-app-navigation=dock-top]) #workspace {padding-top:12px}
+  #workspace > .heading {margin-bottom:10px;gap:10px}
+  #workspace > .heading .eyebrow {display:none}
+  #workspace > .heading > div h1 {font-size:1.32rem;line-height:1.25;margin:0 0 4px}
+  #workspace > .heading .workspace-subtitle {line-height:1.4}
+  #workspace .actions {gap:8px}
+  #workspace .actions button {padding:8px 10px;font-size:.86rem;min-height:44px}
+  #workspace #runtime-state {margin-bottom:10px;padding:6px 10px;min-height:0;flex-wrap:nowrap;line-height:1.45}
+  #workspace #runtime-state::before {flex:none}
+  #workspace #profiles {gap:12px;grid-template-columns:100%}
+  #workspace .profile {padding:12px;gap:10px}
+  #profiles .profile > div:first-child {
+    min-width:0;
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;
+    gap:5px 8px;
+  }
+  #profiles .profile > div:first-child > :not(h2,.status) {grid-column:1/-1;min-width:0}
+  #profiles .profile > div:first-child > :is(h2,p,.status,.profile-more,.route-receipt) {margin:0}
+  #profiles .profile h2 {overflow-wrap:anywhere;font-size:1.1rem}
+  #profiles .status {max-width:10rem;white-space:normal;overflow-wrap:anywhere}
+  #profiles .route-receipt {display:flex;flex-wrap:wrap;gap:4px 10px}
+  #profiles .profile-more {padding-bottom:5px}
+  #profiles .profile-more summary {min-height:44px;padding-block:10px}
+  #profiles .profile-apps {margin:0;padding:8px 10px 10px;gap:8px}
+  #profiles .profile-app-choice {margin-top:6px;min-width:0}
+  #profiles .profile-apps .domain-link {min-height:44px;font-size:.85rem}
+  #profiles .profile > .actions {padding-top:10px}
+  #profiles .profile > .actions > button {flex:auto}
+}

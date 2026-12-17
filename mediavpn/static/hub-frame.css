@@ -64,6 +64,7 @@ body > .hub-top > .brand {
   white-space: nowrap;
   cursor: pointer;
 }
+.hub-top .return-arrow { font: 20px/1 Arial, sans-serif; }
 .hub-top .app-hub-back:hover, .hub-account summary:hover { background: var(--frame-panel); }
 .hub-top :is(a,summary,button,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hub-account { position: relative; flex: none; padding: 0; margin: 0; }
@@ -120,16 +121,33 @@ body > footer.hub-foot {
 :root[data-app-navigation="sidebar"] #app-navigation { top: var(--app-header-height); overflow-y: auto; }
 :root[data-app-navigation="dock-bottom"] .hub-foot { margin-top: 90px; }
 @media (max-width: 900px) {
-  :root[data-app-navigation="topbar"] .hub-top #app-navigation { top: 100%; }
+  :root[data-app-navigation="topbar"] .hub-top { flex-wrap: wrap; row-gap: 8px; }
+  :root[data-app-navigation="topbar"] .hub-top #app-navigation {
+    position: static;
+    order: 5;
+    flex-basis: 100%;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    overflow: visible;
+  }
+  :root[data-app-navigation="topbar"] .hub-top #app-navigation button { min-height: 44px !important; }
+  :root[data-app-navigation="topbar"] #workspace { padding-top: 12px; }
 }
 @media (max-width: 760px) {
   :root { --app-header-height: 60px; }
-  body > header.hub-top { padding: 9px 12px; gap: 10px; }
+  body > header.hub-top { padding: 8px 12px; gap: 8px; }
   body > .hub-top > .brand { font-size: 17px; gap: 5px; }
   .hub-top > .brand :is(.brand-mark,.mark,img) { width: 26px; height: 26px; }
-  .hub-top > .app-hub-back, .hub-account > summary { min-width: 36px; padding: 0 4px; }
+  body > header.hub-top > .app-hub-back, .hub-account > summary, body > header.hub-top > button:is(.app-settings-button,.app-navigation-toggle), body > header.hub-top > a.brand {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 4px;
+  }
+  body > header.hub-top > a.brand {padding-inline:0;}
   .hub-account .account-label, .app-hub-back .return-label { display: none; }
   .hub-top[data-app="vpn"] .app-hub-back::after { content: "MediaHub"; }
+  .hub-top[data-app="vpn"] .app-settings-button > span { display:none; }
   body > footer.hub-foot {
     padding: 8px 16px; gap: 3px; flex-direction: column; align-items: flex-start;
     font-size: 10px; text-align: left;
@@ -142,18 +160,36 @@ body > footer.hub-foot {
 .hub-account .account-panel #logout { margin: 0; width: 100%; }
 .hub-top[data-app="upload"] .upload-theme-picker { color: inherit; }
 @media (max-width: 760px) {
-  .hub-top[data-app="gpu"] #plex-link { font-size: 12px; padding: 8px 10px; }
+  .hub-top[data-app="gpu"] #plex-link { min-height: 44px; font-size: 12px; padding: 8px 10px; }
   .hub-top[data-app="gpu"] .brand { font-size: 15px; }
   .hub-top[data-app="gpu"] .long-name { display: none; }
 }
 @media (max-width: 410px) {
-  .hub-top[data-app="vpn"] .app-hub-back::after { display: none; }
-  .hub-top > .app-hub-back .return-name { display: none; }
   body > .hub-top > .brand { font-size: 15px; }
 }
 
-@media (max-width: 355px) {
-  body > header.hub-top { padding-inline: 10px; }
-  .hub-top[data-app="gpu"] .brand .mark { display: none; }
+@media (max-width: 356px) {
+  .hub-top[data-app="vpn"] .app-hub-back::after { display:none; }
 }
 :root:has(body > .hub-top) { scroll-padding-top: calc(var(--app-header-height) + 18px); }
+
+@media (max-width: 415px) {
+  .hub-top[data-app="gpu"] #plex-link span {display:none}
+  .hub-top[data-app="gpu"] #plex-link {padding-inline:7px}
+  .hub-top[data-app="gpu"] .brand {gap:3px}
+  .hub-top[data-app="gpu"] .brand .mark {width:18px}
+}
+@media (max-width: 377px) {
+  .hub-top[data-app="gpu"] .app-hub-back .return-name {display:none}
+  .hub-top[data-app="gpu"] .brand {font-size:14px}
+}
+@media (max-width: 416px) {
+  :root:is([data-app-navigation="sidebar"], [data-app-navigation="launcher"]) .hub-top[data-app="vpn"] .app-hub-back::after {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  body > header.hub-top { padding-inline: 8px; }
+  body > .hub-top[data-app="vpn"] > .brand {font-size:14px;gap:4px}
+  .hub-top[data-app="video"] .app-hub-back .return-name { display: none; }
+}

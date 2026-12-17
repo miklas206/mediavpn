@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.54 · Navigation og forbindelser
+
+Logoet står til venstre i topbjælken, og linket til MediaHub er samlet med de øvrige handlinger. På telefonen deler profilens navn og status en linje, når der er plads.
+
 ## 0.2.53 · Fortsæt delvist hentede dele
 
 Den lokale kilde kan tilbyde både manglende og påbegyndte dele til MediaSeed.
