@@ -5,13 +5,14 @@ from .peer_measurement import valid_group
 from fastapi import HTTPException
 
 READS = {'search/plugins', 'search/results', 'search/ranked'}
-WRITES = {'search/start', 'search/stop', 'search/delete', 'search/bootstrap', 'search/reset', 'search/resolve', 'search/probe', 'search/probes', 'search/resolveChecked', 'search/enablePlugin'}
+WRITES = {'search/assist', 'search/refreshPeers', 'search/start', 'search/stop', 'search/delete', 'search/bootstrap', 'search/reset', 'search/resolve', 'search/probe', 'search/probes', 'search/resolveChecked', 'search/enablePlugin'}
 
 
 def validate(path, method, payload):
     fields = {
         'search/plugins': set(), 'search/bootstrap': set(), 'search/reset': set(),
         'search/start': {'pattern', 'plugins', 'category'},
+        'search/assist': {'hash'}, 'search/refreshPeers': {'hash', 'added'},
         'search/results': {'id', 'offset', 'limit'},
         'search/stop': {'id'}, 'search/delete': {'id'},
         'search/probe': {'hash'}, 'search/probes': {'hashes'},
@@ -19,6 +20,8 @@ def validate(path, method, payload):
         'search/ranked': {'id', 'offset', 'limit', 'sort', 'direction', 'minSeeders'},
         'search/resolve': {'id', 'offset'}, 'search/enablePlugin': {'names', 'enable'},
     }
+    if path == 'search/ranked' and payload.get('zeroOnly') is True:
+        fields[path].add('zeroOnly')
     if path not in fields or method != ('GET' if path in READS else 'POST') or set(payload) != fields[path]:
         raise HTTPException(422, 'Invalid search operation')
     for key in ('id', 'offset', 'limit'):
@@ -30,6 +33,12 @@ def validate(path, method, payload):
                 or type(payload['minSeeders']) is not int or not 0 <= payload['minSeeders'] <= 9999999
                 or not payload['limit']):
             raise HTTPException(422, 'Invalid search filter')
+    if path in ('search/assist', 'search/refreshPeers') and (
+        not isinstance(payload['hash'], str) or not re.fullmatch('[a-f0-9]{40}', payload['hash'])
+        or not payload['hash'].strip('0')
+        or 'added' in payload and (type(payload['added']) is not int or payload['added'] <= 0)
+    ):
+        raise HTTPException(422, 'Invalid public helper identity')
     if path == 'search/probes' and not valid_group(payload['hashes']):
         raise HTTPException(422, 'Invalid observation group')
     if path == 'search/resolveChecked' and (not isinstance(payload['key'], str)
@@ -83,6 +92,9 @@ def native_search(path,payload,send):
         def value(row):
             if field=='index':return row['index']
             v=row.get(field)
+            if field=='siteUrl':
+                try:v=urllib.parse.urlsplit(v).hostname or v or row.get('engineName')
+                except ValueError:v=''
             return v.casefold() if isinstance(v,str) else v
         field={'seeders':'nbSeeders','leechers':'nbLeechers','size':'fileSize',
                'name':'fileName','source':'siteUrl','original':'index'}[payload['sort']]
@@ -97,6 +109,7 @@ def native_search(path,payload,send):
             for raw in rows:
                 idx=scanned;scanned+=1
                 seeds=number(raw.get('nbSeeders'))
+                if payload.get('zeroOnly') and seeds != 0:continue
                 if minimum and (seeds is None or seeds<minimum):continue
                 item={'index':idx,'key':fingerprint(raw),'fileName':str(raw.get('fileName',''))[:500],
                       'siteUrl':str(raw.get('siteUrl',''))[:500],'engineName':str(raw.get('engineName',''))[:80],
@@ -161,7 +174,11 @@ def native_search(path,payload,send):
             return output({**public,'base64':base64.b64encode(raw).decode()})
     if path=='search/start':
         enabled={p['name'] for p in read('search/plugins') if p.get('enabled')}
-        if not enabled or (payload['plugins']!='enabled' and payload['plugins'] not in enabled):raise ValueError('No enabled search plugins')
+        if payload['plugins']=='MediaSeedPublic':
+            only=[name for name in catalog if name in enabled]
+            if not only:raise ValueError('No supported public plugins enabled')
+            payload=dict(payload,plugins='|'.join(only))
+        elif not enabled or (payload['plugins']!='enabled' and payload['plugins'] not in enabled):raise ValueError('No enabled search plugins')
     if path in ('search/plugins','search/results'):
         return send(path+('?' + urllib.parse.urlencode(payload) if payload else ''))
     try:return send(path,urllib.parse.urlencode(payload).encode())

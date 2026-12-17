@@ -1,5 +1,26 @@
 # MediaVPN
 
+## 0.2.52 · Måling og verificerede dele til MediaSeed
+
+MediaSeed kan måle op til seks offentlige søgeresultater ad gangen.
+Gruppen kræver en gyldig maskinsession og skal bestå af forskellige, gyldige
+torrent-id'er. Målingen bruger en kortlivet klient i det verificerede
+VPN-netværk uden adgang til mediefiler. Hjælpen til en fastlåst download
+kan hente offentlige metadata og tilbyde den samme offentlige torrent
+nyligt observerede peers. Brugeren kan ikke angive vilkårlige netadresser.
+
+En ekstra kilde kræver to forskellige v1-torrents, samme størrelse,
+samme delstørrelse og samme kontrolsummer i samme rækkefølge. Begge skal
+have samme identitet og tilføjelsestid som ved valget. MediaVPN læser kun
+allerede bekræftede dele fra godkendte mapper og kontrollerer hver del igen.
+En kort lokal forbindelse til klientens eget VPN-interface tilbyder højst
+128 MiB ad gangen. qBittorrent kontrollerer og gemmer delene. Der åbnes
+ingen nye lytteporte. Manglende VPN-verifikation spærrer handlingen.
+
+Funktionen bruger den eksisterende qBittorrent-klient og libtorrent.
+Der er ingen nye rettigheder, drev eller porte at konfigurere ved installation
+eller opgradering. Forbindelsen kræver TCP på tun0 i den administrerede klient.
+
 ## 0.2.51 · Mere plads i profil- og domænevisningen
 
 Profilhandlinger, kontomenu og de to afsnit med tekniske oplysninger og apps

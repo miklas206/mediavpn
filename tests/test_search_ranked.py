@@ -73,3 +73,50 @@ def test_filter_input_and_topic_group_bounds():
         with pytest.raises(HTTPException):
             validate("search/probes", "POST", {"hashes": invalid})
     validate("search/probes", "POST", {"hashes": ["b" * 40, "a" * 64]})
+
+
+def test_zero_is_distinct_from_unknown_before_paging():
+    rows = listing(110)
+    rows[2]["nbSeeders"] = None
+    rows[90]["nbSeeders"] = 0
+    params = {**PARAMS, "minSeeders": 0, "zeroOnly": True}
+    validate("search/ranked", "GET", params)
+    result, _ = execute("search/ranked", params, source(rows))
+    assert [r["index"] for r in result["results"]] == [0, 90]
+    with pytest.raises(HTTPException):
+        validate("search/ranked", "GET", {**params, "zeroOnly": 1})
+
+
+def test_batch_measurement_passes_only_on_its_authenticated_api(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from mediavpn.app import create_app
+    from mediavpn.seedbox import Seedbox
+    from mediavpn import availability
+
+    captured = []
+    monkeypatch.setattr(Seedbox, "reconcile", lambda self: None)
+    monkeypatch.setattr(availability, "probe", lambda _, topics: captured.append(topics) or {"status": 200, "body": ""})
+    body = {"path": "search/probes", "method": "POST", "payload": {"hashes": ["a" * 40, "b" * 64]}}
+    with TestClient(create_app(tmp_path, "http://testserver", runtime=SimpleNamespace(enabled=True))) as client:
+        key = (tmp_path / "integrations" / "mediaseed.token").read_text().strip()
+        assert client.post("/api/integration/rpc", json=body).status_code == 401
+        client.headers.update({"X-MediaSeed-Key": key})
+        assert client.post("/api/integration/rpc", json=body).status_code == 200
+        for extra in ({"path": "torrents/add"}, {"method": "GET"}, {"payload": {"hashes": ["c" * 40] * 2}},
+                      {"payload": {"hashes": ["bad"]}}, {"payload": {"hashes": [], "url": "bad"}}):
+            assert client.post("/api/integration/rpc", json={**body, **extra}).status_code == 422
+        assert captured == [body["payload"]["hashes"]]
+
+
+def test_recovery_search_only_sends_known_enabled_public_plugin_names():
+    plugins = [{"name":"piratebay", "enabled":True}, {"name":"personal", "enabled":True},
+               {"name":"eztv", "enabled":False}, {"name":"torlock", "enabled":True}]
+    data = {"plugins":"MediaSeedPublic", "pattern":"Synthetic public title", "category":"all"}
+    validate("search/start", "POST", data)
+    result, calls = execute("search/start", data, lambda path, body: plugins if not body else {"id":75})
+    assert result == {"id":75}
+    assert parse_qs(calls[1][1].decode()) == {
+        "plugins":["piratebay|torlock"], "pattern":["Synthetic public title"], "category":["all"]}
+    with pytest.raises(ValueError):
+        execute("search/start", data, lambda *_: plugins[1:3])

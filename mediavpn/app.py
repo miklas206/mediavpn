@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -67,7 +67,18 @@ class TorrentRpc(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(max_length=100)
     method: str = Field(pattern="^(GET|POST)$")
-    payload: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=20)
+    payload: dict[str, str | int | float | bool | list[str]] = Field(default_factory=dict, max_length=20)
+
+    @model_validator(mode="after")
+    def narrow_lists(self):
+        from .peer_measurement import valid_group
+
+        if any(isinstance(v, list) for v in self.payload.values()) and not (
+            self.path == "search/probes" and self.method == "POST"
+            and set(self.payload) == {"hashes"} and valid_group(self.payload["hashes"])
+        ):
+            raise ValueError("Invalid grouped search measurement")
+        return self
 
 
 class PlexPeer(BaseModel):
@@ -359,7 +370,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
 
     @app.get("/healthz")
     def health():
-        return {"status": "healthy", "version": "0.2.51"}
+        return {"status": "healthy", "version": "0.2.52"}
 
     @app.get("/api/runtime")
     def runtime_status(session=Depends(authorized)):
@@ -588,7 +599,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
         state = seedbox.display_status()
         with database() as connection:
             profiles = connection.execute("SELECT id,name,port_forwarding FROM profiles ORDER BY name").fetchall()
-        return {**state, "torrentCapabilities": ["move-location", "recheck", "queue-settings", "rss-settings", "transfer-settings", "destination-incomplete", "verified-seeding", "native-search", "search-probe", "ranked-search", "search-files"], "profiles": [{**dict(profile), **runtime.status(profile["id"])} for profile in profiles]}
+        return {**state, "torrentCapabilities": ["move-location", "recheck", "queue-settings", "rss-settings", "transfer-settings", "destination-incomplete", "verified-seeding", "native-search", "search-probe", "ranked-search", "search-files", "search-zero", "verified-exchange"], "profiles": [{**dict(profile), **runtime.status(profile["id"])} for profile in profiles]}
 
     @app.get("/api/seedbox")
     def seedbox_status(session=Depends(authorized)):

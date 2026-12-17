@@ -1,5 +1,6 @@
 """One disposable, metadata-only observation in the verified tunnel namespace."""
 
+import base64
 import json
 import re
 import signal
@@ -126,7 +127,23 @@ def manifest(info):
     return {"files": result, "fileCount": total, "truncated": total != len(result)}
 
 
-def observe_many(handles, seconds=SECONDS, include_files=True):
+def helper_metadata(handle, info):
+    # The disposable client has no mounted user data. Return only the info
+    # dictionary, without a provider's announce URLs, web seeds or passkeys.
+    if info.priv():
+        return {}
+    raw = bytes(info.info_section())
+    if not raw.startswith(b"d") or not 1 <= len(raw) <= 2 * 1024**2:
+        return {}
+    peers = []
+    for peer in handle.get_peer_info()[:32]:
+        ip, port = peer.ip
+        if peer.flags & peer.outgoing_connection:
+            peers.append([ip, port])
+    return {"info": base64.b64encode(raw).decode(), "endpoints": peers}
+
+
+def observe_many(handles, seconds=SECONDS, include_files=True, assist=False):
     # All observations share the same deadline. A missing reply for one hash
     # cannot delay the rest by another full observation period.
     deadline = time.monotonic() + seconds
@@ -157,6 +174,11 @@ def observe_many(handles, seconds=SECONDS, include_files=True):
                 remaining.remove(index)
         if remaining:
             time.sleep(0.25)
+    if assist and len(handles) == 1 and 0 in metadata:
+        handle = handles[0]
+        if handle.status().total_payload_download:
+            raise RuntimeError("Unexpected payload")
+        metadata[0] = helper_metadata(handle, handle.torrent_file())
     return [{**row, **metadata.get(i, {})} for i, row in enumerate(results)]
 
 
@@ -165,7 +187,8 @@ def observe(handle, seconds=SECONDS):
 
 
 def main():
-    batch = sys.argv[1:] == ["--batch"]
+    assist = sys.argv[1:] == ["--assist"]
+    batch = assist or sys.argv[1:] == ["--batch"]
     signal.alarm(SECONDS + 11)
     try:
         import libtorrent as lt
@@ -179,7 +202,10 @@ def main():
         items = [parameters(lt, topic) for topic in topics]
         session = tunnel_session(lt)
         handles = [session.add_torrent(item) for item in items]
-        result = observe_many(handles) if batch else observe(handles[0])
+        if assist:
+            result = observe_many(handles, include_files=False, assist=True)
+        else:
+            result = observe_many(handles) if batch else observe(handles[0])
         session.pause()
     except (
         OSError,

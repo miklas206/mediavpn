@@ -263,6 +263,9 @@ def test_actual_session_reads_only_metadata_from_synthetic_loopback(tmp_path):
     assert check["status"] == "seeder" and check["fileCount"] == 1
     assert check["files"] == [{"path": "synthetic.bin", "size": len(payload)}]
     assert not check["truncated"]
+    extra = peer_measurement.observe_many([handle], seconds=2, include_files=False, assist=True)[0]
+    assert base64.b64decode(extra["info"]) == data.info_section()
+    assert availability.public_peers(extra["endpoints"]) == []
     assert handle.status().total_payload_download == 0 and not list(target.iterdir())
 
 

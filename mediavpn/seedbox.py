@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from fastapi import HTTPException
 
 from mediavpn.search import READS as SEARCH_READS, WRITES as SEARCH_WRITES, RPC as SEARCH_RPC, validate as validate_search
+from mediavpn.piece_exchange import EXCHANGE_CODE, validate_exchange
 from mediavpn.move_location import PREPARE_MOVE_CODE
 from mediavpn.transfer_settings import TransferSettings, FIELDS
 
@@ -25,10 +26,11 @@ CLIENT_NAME = "mediavpn-mediaseed-client"
 ALLOWED_READS = {"app/version", "app/preferences", "torrents/info", "torrents/categories", "transfer/info", "torrents/properties", "torrents/files", "torrents/trackers", "sync/torrentPeers", "rss/items", "rss/torrent"}
 ALLOWED_WRITES = {"torrents/setLocation", "torrents/add", "torrents/start", "torrents/stop", "torrents/recheck", "torrents/delete", "torrents/setShareLimits", "torrents/setFilePriority", "torrents/createCategory", "torrents/topPrio", "rss/addFeed", "rss/removeItem", "rss/refreshItem"}
 
-ALLOWED_READS |= SEARCH_READS
-ALLOWED_WRITES |= SEARCH_WRITES
+PIECE_READS = {"torrents/pieceHashes", "torrents/pieceStates"}
+ALLOWED_READS |= SEARCH_READS | PIECE_READS
+ALLOWED_WRITES |= SEARCH_WRITES | {"torrents/exchange"}
 
-RPC_CODE = PREPARE_INCOMPLETE_CODE + PREPARE_MOVE_CODE + SEARCH_RPC + """
+RPC_CODE = PREPARE_INCOMPLETE_CODE + PREPARE_MOVE_CODE + SEARCH_RPC + EXCHANGE_CODE + """
 import base64,http.cookiejar,json,pathlib,re,sys,urllib.request,urllib.parse,urllib.error
 body=json.loads(base64.b64decode(sys.argv[1]))
 endpoint='http://127.0.0.1:8080/api/v2/'
@@ -84,6 +86,8 @@ try:
     if body['path']=='torrents/setLocation':prepare_move(payload['hashes'],target,send)
     if search_request:
         result=native_search(body['path'],payload,send)
+    elif body['path']=='torrents/exchange':
+        result=verified_exchange(payload,send)
     elif body['path']=='mediaseed/status':
         values={path:(transfer_info() if path=='transfer/info' else send(path+query)) for path,query in [('app/preferences',''),('torrents/info','?limit=500'),('transfer/info',''),('app/version','')]}
         result={'status':200,'body':base64.b64encode(json.dumps(values).encode()).decode()}
@@ -630,6 +634,10 @@ class Seedbox:
             raise HTTPException(403, "Torrent operation not allowed")
         if len(json.dumps(payload)) > 12000:
             raise HTTPException(413, "Torrent request too large")
+        if path in PIECE_READS:
+            if (set(payload) != {"hash"} or not isinstance(payload["hash"], str)
+                    or not re.fullmatch("[0-9a-f]{40}", payload["hash"])):
+                raise HTTPException(422, "Invalid piece table identity")
         if path.startswith("rss/"):
             from urllib.parse import urlsplit
             allowed = {"rss/items": {"withData"}, "rss/torrent": {"url"}, "rss/addFeed": {"url", "path"}, "rss/removeItem": {"path"}, "rss/refreshItem": {"itemPath"}}
@@ -646,9 +654,14 @@ class Seedbox:
                 raise HTTPException(422, "Invalid RSS feed path")
         if path.startswith("search/"):
             validate_search(path, method, payload)
+            if path in ("search/assist", "search/refreshPeers"):
+                from mediavpn.availability import probe
+                return probe(self, payload["hash"], assist=True, added=payload.get("added"))
             if path in ("search/probe", "search/probes"):
                 from mediavpn.availability import probe
                 return probe(self, payload["hash" if path == "search/probe" else "hashes"])
+        elif path == "torrents/exchange":
+            validate_exchange(payload)
         elif method == "POST":
             fields = {
                 "torrents/add": {"urls", "stopped", "paused", "savepath", "ratioLimit", "seedingTimeLimit", "shareLimitAction", "category", "tags", "downloadPath", "useDownloadPath", "autoTMM", "skip_checking"},
@@ -717,17 +730,36 @@ class Seedbox:
             if method != "GET" and not path.startswith("search/"):
                 self.read_cache.clear()
                 self.status_snapshot = None
-                self.reconcile()
+                # A local handoff can only use an already verified client.
+                # Never provision, restart or reconfigure it for a transfer.
+                if path != "torrents/exchange":
+                    self.reconcile()
             # Reads inspect the current namespace/health, but never reconcile it.
             # Writes always recheck client binding and preferences.
             if not (self.status(verify_client=False) if method == "GET" and path != "rss/torrent" else self.status())["ready"]:
                 raise HTTPException(409, "VPN is not verified; torrent operation blocked")
             if path == "torrents/delete" and payload.get("deleteFiles", "false") not in {"false", "true"}:
                 raise HTTPException(422, "Choose whether download files should be deleted")
+            if path == "torrents/exchange":
+                client = self.child()
+                identities = {payload[key]: payload[key + "Added"] for key in ("source", "target")}
+                response = self.execute(client, "torrents/info", "GET",
+                                        {"hashes": "|".join(identities), "filter": "all"})
+                rows = json.loads(base64.b64decode(response["body"], validate=True))
+                if (not isinstance(rows, list) or len(rows) != 2 or any(
+                        not isinstance(row, dict) or not self.valid_download_path(row.get("save_path"))
+                        for row in rows) or {r.get("hash"): r.get("added_on") for r in rows} != identities):
+                    raise HTTPException(409, "Source or storage changed")
+                result = self.execute(client, path, method, payload)
+                if not self.status()["ready"] or self.child().id != client.id:
+                    raise HTTPException(409, "VPN verification expired")
+                return result
             key = (path, json.dumps(payload, sort_keys=True))
             # Update admission requires a current transfer count, including
             # starts outside the UI between the advisory and exclusive check.
-            cacheable = method == "GET" and not path.startswith("search/") and path != "rss/torrent" and not (path == "torrents/info" and payload.get("filter") in ("downloading", "all"))
+            cacheable = (method == "GET" and path not in PIECE_READS and not path.startswith("search/")
+                         and path not in ("rss/torrent", "torrents/properties")
+                         and not (path == "torrents/info" and payload.get("filter") in ("downloading", "all")))
             cached = self.read_cache.get(key) if cacheable else None
             if cached and time.monotonic() - cached[0] < 7:
                 return dict(cached[1])

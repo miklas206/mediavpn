@@ -1,6 +1,8 @@
 """A search observation never joins the user's queue or mounts user data."""
 
 import base64
+import hashlib
+import ipaddress
 import json
 import re
 import socket
@@ -84,7 +86,7 @@ def helper_image(client):
     return image
 
 
-def batch_stream(helper, identifiers, still_ready):
+def batch_stream(helper, identifiers, still_ready, limit=1024**2):
     # Docker multiplexes stdout in frames. Keep names off disk and out of
     # Docker logs. Bound the total irrespective of the number of frames.
     stream = helper.attach_socket(
@@ -112,7 +114,7 @@ def batch_stream(helper, identifiers, still_ready):
             data.extend(chunk)
             while len(data) >= 8:
                 kind, length = struct.unpack_from(">BxxxI", data)
-                if kind != 1 or length + len(output) > 1024 * 1024:
+                if kind != 1 or length + len(output) > limit:
                     raise ValueError("Unexpected observation frame")
                 if len(data) < length + 8:
                     break
@@ -125,7 +127,7 @@ def batch_stream(helper, identifiers, still_ready):
         stream.close()
 
 
-def sample(client, vpn_id, identifier, still_ready):
+def sample(client, vpn_id, identifier, still_ready, assist=False):
     from docker.errors import DockerException
 
     if not re.fullmatch("[a-f0-9]{64}", vpn_id):
@@ -137,7 +139,7 @@ def sample(client, vpn_id, identifier, still_ready):
     helper = client.containers.run(
         image,
         entrypoint=["python", "-I", "-B", "-m", "mediavpn.peer_measurement"],
-        command=["--batch"] if batch else [],
+        command=["--assist"] if assist else ["--batch"] if batch else [],
         **({"log_config": {"type": "none"}} if batch else {}),
         network_mode="container:" + vpn_id,
         user="1000:1000",
@@ -155,6 +157,8 @@ def sample(client, vpn_id, identifier, still_ready):
         labels={"org.mediahub.mediavpn.peer-observation": "1"},
     )
     try:
+        if assist:
+            return batch_stream(helper, identifier, still_ready, limit=3 * 1024**2)
         if batch:
             return batch_stream(helper, identifier, still_ready)
         send_topic(helper, identifier)
@@ -176,7 +180,59 @@ def sample(client, vpn_id, identifier, still_ready):
             helper.kill()
 
 
-def probe(seedbox, identifier):
+def validate_public(seedbox, client, identifier, added):
+    reply = seedbox.execute(client, "torrents/info", "GET", {"hashes": identifier, "filter": "all"})
+    rows = json.loads(base64.b64decode(reply["body"], validate=True))
+    if added is None and rows == []:
+        return
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        raise HTTPException(409, "Public source is no longer available")
+    row = rows[0]
+    if (added is None or row.get("added_on") != added or row.get("private") is not False
+            or row.get("hash") != identifier or row.get("infohash_v1") != identifier
+            or row.get("has_metadata") is not True
+            or row.get("state") not in {"downloading", "stalledDL", "forcedDL"}):
+        raise HTTPException(409, "Cannot refresh this torrent")
+
+
+def public_peers(values):
+    result = []
+    for entry in values[:32] if isinstance(values, list) else []:
+        if not isinstance(entry, list) or len(entry) != 2:
+            continue
+        ip, port = entry
+        if not isinstance(ip, str) or type(port) is not int or not 1024 <= port <= 65535:
+            continue
+        try:
+            address = ipaddress.IPv4Address(ip)
+        except ValueError:
+            continue
+        if address.is_global and not address.is_multicast and not address.is_reserved:
+            result.append(f"{address}:{port}")
+    return list(dict.fromkeys(result))[:12]
+
+
+def assist_result(seedbox, client, identifier, added, value):
+    item = value[0] if isinstance(value, list) and len(value) == 1 else {}
+    result = observation(item)
+    if not isinstance(item, dict) or result.get("reason") == "private":
+        return result
+    raw = base64.b64decode(item.get("info", ""), validate=True)
+    if (not raw.startswith(b"d") or not raw.endswith(b"e") or len(raw) > 2 * 1024**2
+            or hashlib.sha1(raw, usedforsecurity=False).hexdigest() != identifier):
+        return result
+    if added is None:
+        return {**result, "base64": base64.b64encode(b"d4:info" + raw + b"e").decode()}
+    # Only feed back outbound public endpoints observed for this exact public
+    # topic by our own helper. No browser-provided peer or address is accepted.
+    endpoints = public_peers(item.get("endpoints"))
+    if endpoints:
+        seedbox.execute(client, "torrents/addPeers", "POST",
+                        {"hashes": identifier, "peers": "|".join(endpoints)})
+    return {**result, "offered": len(endpoints)}
+
+
+def probe(seedbox, identifier, *, assist=False, added=None):
     from docker.errors import DockerException
 
     batch = isinstance(identifier, list)
@@ -190,7 +246,9 @@ def probe(seedbox, identifier):
             "checkedAt": time.time(),
             "durationMs": int(1000 * (time.monotonic() - start)),
         }
-        if batch:
+        if assist:
+            data = {**result, **timing}
+        elif batch:
             values = result if isinstance(result, list) else [result] * len(topics)
             if len(values) != len(topics):
                 raise ValueError("Unexpected observation count")
@@ -226,7 +284,9 @@ def probe(seedbox, identifier):
             vpn.reload()
             generation = seedbox.generation(vpn)
             client = seedbox.child()
-            known = None if batch else current(client, identifier, seedbox.execute)
+            if assist:
+                validate_public(seedbox, client, identifier, added)
+            known = None if batch or assist else current(client, identifier, seedbox.execute)
 
         def verified():
             with seedbox.lock:
@@ -237,7 +297,15 @@ def probe(seedbox, identifier):
                 active.reload()
                 return seedbox.generation(active) == generation
 
-        value = known or sample(seedbox.runtime.docker(), vpn.id, identifier, verified)
+        if assist:
+            value = sample(seedbox.runtime.docker(), vpn.id, [identifier], verified, assist=True)
+            with seedbox.lock:
+                if not verified() or not seedbox.status()["ready"] or seedbox.child().id != client.id:
+                    raise HTTPException(409, "VPN verification expired")
+                validate_public(seedbox, client, identifier, added)
+                value = assist_result(seedbox, client, identifier, added, value)
+        else:
+            value = known or sample(seedbox.runtime.docker(), vpn.id, identifier, verified)
         if not verified():
             raise HTTPException(409, "VPN verification expired")
         return reply(value)
