@@ -154,3 +154,36 @@ def test_disposable_info_only_and_peer_redaction(box):
     with pytest.raises(HTTPException):
         box.rpc("search/refreshPeers", "POST", {"hash": KEY, "added": 102})
     assert box.execute.call_args.args[1] == "torrents/info"
+
+
+def test_interrupted_piece_uses_complete_source_only():
+    namespace = {}
+    exec(EXCHANGE_CODE, namespace)
+
+    def send(path):
+        if path.startswith("torrents/info"):
+            return encoded([active()] if KEY in path else [active(SOURCE, 101)])
+        if path.startswith("torrents/properties"):
+            return encoded({"piece_size": 16384})
+        if path.startswith("torrents/pieceHashes"):
+            return encoded([format(i, "040x") for i in range(1, 5)])
+        if path.startswith("torrents/pieceStates"):
+            return encoded([2, 2, 2, target] if KEY in path else [0, 0, 0, donor])
+        assert path == "torrents/files?hash=" + SOURCE
+        return encoded([])
+
+    for target, donor in [(1, 0), (1, 1), (2, 2)]:
+        assert read(namespace["verified_exchange"](PAIR, send))["status"] == "waiting"
+    target, donor = 1, 2
+    with pytest.raises(ValueError, match="Invalid manifest"):
+        namespace["verified_exchange"](PAIR, send)
+
+
+def test_credit_only_delivered_ranges_of_confirmed_pieces():
+    namespace = {}
+    exec(EXCHANGE_CODE, namespace)
+    handed = {0: [(16384, 32768), (40960, 49152), (24576, 32768), (16384, 32768)],
+              1: [(0, 16384), (8192, 24576)]}
+    assert namespace["verified_bytes"](handed, [1, 1]) == 0
+    assert namespace["verified_bytes"](handed, [2, 1]) == 24576
+    assert namespace["verified_bytes"](handed, [2, 2]) == 49152

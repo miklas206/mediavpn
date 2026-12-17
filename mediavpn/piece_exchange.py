@@ -22,6 +22,18 @@ def validate_exchange(payload):
 # Executed by the same unprivileged user as the owned client. Keeping the WebUI
 # password, mount paths and peer socket here avoids exposing new service ports.
 EXCHANGE_CODE = r'''
+def verified_bytes(handed, final):
+    # Count the union of the delivered byte ranges in each verified piece.
+    # A resumed piece can include data this peer never supplied.
+    total=0
+    for index,ranges in handed.items():
+        if final[index]!=2:continue
+        end=0
+        for start,stop in sorted(ranges):
+            total+=max(0,stop-max(end,start))
+            end=max(stop,end)
+    return total
+
 def verified_exchange(payload, send):
     import base64,bisect,collections,fcntl,hashlib,ipaddress,json,os,pathlib,re,secrets,socket,stat,struct,time
     deadline=time.monotonic()+7
@@ -69,7 +81,7 @@ def verified_exchange(payload, send):
     usable={(h,n):i for i,(h,n,state) in enumerate(provided) if state==2}
     lead={}
     for i,(h,n,state) in enumerate(wanted):
-        if state==0 and (h,n) in usable:lead[i]=usable[h,n]
+        if state in (0,1) and (h,n) in usable:lead[i]=usable[h,n]
     if not lead:return report('waiting')
     files=read('torrents/files?hash='+source['hash'])
     if not isinstance(files,list) or not 1<=len(files)<=8192:raise ValueError('Invalid manifest')
@@ -145,7 +157,7 @@ def verified_exchange(payload, send):
         availability[i//8]|=128>>(i%8)
     if not announced:return report('waiting')
     if identity('target')['state'] not in {'stalledDL','downloading','forcedDL'}:return report('inactive')
-    handed=set(); sent=0
+    handed={}; sent=0
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as peer:
         def receive(n):
             data=bytearray()
@@ -193,6 +205,7 @@ def verified_exchange(payload, send):
                 index,start,n=struct.unpack('>III',request[1:])
                 if index not in announced or not 1<=n<=16384 or start+n>wanted[index][1]:
                     raise ValueError('Unrequested piece')
+                if sent+n>128*1024**2:break
                 if index not in cached:
                     data=verified(index)
                     while memory+len(data)>32*1024**2 and cached:
@@ -200,7 +213,7 @@ def verified_exchange(payload, send):
                     cached[index]=data;memory+=len(data)
                 message(7,request[1:9]+cached[index][start:start+n])
                 sent+=n
-                handed.add(index)
+                handed.setdefault(index,[]).append((start,start+n))
         except (EOFError,TimeoutError,ConnectionError,PermissionError):
             if not sent:return report('transport')
     if not sent:return report('waiting')
@@ -209,7 +222,7 @@ def verified_exchange(payload, send):
     for _ in range(20):
         final=read('torrents/pieceStates?hash='+target['hash'])
         if len(final)!=len(wanted):raise ValueError('Torrent changed')
-        confirmed=sum(wanted[i][1] for i in handed if final[i]==2)
+        confirmed=verified_bytes(handed,final)
         if confirmed>=sent or time.monotonic()>=deadline:break
         time.sleep(.125)
     identity('target')

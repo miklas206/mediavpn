@@ -1,5 +1,12 @@
 # MediaVPN
 
+## 0.2.53 · Fortsæt delvist hentede dele
+
+Den lokale kilde kan tilbyde både manglende og påbegyndte dele til MediaSeed.
+Kilden skal stadig kunne bevise hele delen. Klienten vælger selv de manglende
+blokke. Ved den afsluttende kontrol tælles hver sendt byte højst én gang pr.
+runde og kun i de dele, som klienten har godkendt.
+
 ## 0.2.52 · Måling og verificerede dele til MediaSeed
 
 MediaSeed kan måle op til seks offentlige søgeresultater ad gangen.
