@@ -1,5 +1,9 @@
 # MediaVPN
 
+## 0.2.56 · Mere plads på mobilen
+
+Forbindelse og Cloudflare deler en enkelt fast bjælke med logo, link til MediaHub, indstillinger og konto. På de mindste skærme vises fanerne med ikoner. Menuvalget på din computer bevares, når du bruger telefonen.
+
 ## 0.2.55 · Stabile knapper
 
 Knapperne skifter farve, når du peger på dem. De bliver på plads, også når du rammer helt ude på kanten.

@@ -59,6 +59,7 @@ const messages = {
   "Remove all app VPN assignments? MediaSeed stops; Plex and Jellyfin return to their normal network. VPN profiles and domains are kept.": "Fjern alle app-tilknytninger? MediaSeed stopper; Plex og Jellyfin vender tilbage til deres normale netværk. VPN-profiler og domæner bevares.",
   "App assignments removed. Choose apps on each connection.": "App-tilknytningerne er fjernet. Vælg apps på hver forbindelse.",
   "Back to MediaHub": "Tilbage til MediaHub",
+  "On phones, the menu stays in the header. This choice applies to larger screens.": "På telefonen ligger menuen altid i toppen. Valget gælder på større skærme.",
   "Navigation layout": "Navigationslayout",
   "Open navigation": "Åbn navigation",
   "Follow MediaHub": "Følg MediaHub",

@@ -48,6 +48,20 @@ def test_preview_upload_and_responsive_views():
             page.set_viewport_size({"width": width, "height": 900})
             assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
             page.screenshot(path=str(target / f"mediavpn-profiles-{width}.png"))
+        # Phone layout is independent of the saved desktop navigation.
+        for width, height in [(320, 640), (390, 844), (568, 320), (844, 390)]:
+            page.set_viewport_size({"width": width, "height": height})
+            bar = page.locator("header.topbar")
+            expect(bar.locator("#app-navigation")).to_be_visible()
+            assert bar.bounding_box()["height"] <= 64
+            assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+            for tab in ("cloudflare", "connection"):
+                button = bar.locator("#tab-" + tab)
+                expect(button).to_have_accessible_name("Forbindelse" if tab == "connection" else "Cloudflare")
+                size = button.bounding_box()
+                assert min(size["width"], size["height"]) >= 44
+                button.click()
+                expect(page.locator("#panel-" + tab)).to_be_visible()
         page.on("dialog", lambda dialog: dialog.accept())
         page.locator(".profile-more > summary").click()
         page.get_by_role("button", name="Fjern", exact=True).click()

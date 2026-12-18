@@ -33,6 +33,11 @@
   const choices = [['follow-hub','Follow MediaHub'],['sidebar','Sidebar'],['topbar','Top navigation'],['dock-top','Top dock'],['dock-bottom','Bottom dock'],['launcher','Compact menu']];
   for (const [value,label] of choices) {const option = new Option(label,value);option.dataset.label=label;select.append(option);}
   control.append(caption,select); settings.querySelector('.app-settings-panel').append(control);
+  const note = document.createElement('small');
+  note.id = 'app-navigation-note';
+  note.className = 'muted';
+  select.setAttribute('aria-describedby',note.id);
+  control.after(note);
   const key = nav.querySelector('[data-view]') ? 'mediaseed.navigation.v1' : 'mediavpn.navigation.v1';
   let identity = globalThis.MediaAppIdentity || null, local = null, saving = false;
   try {local = localStorage.getItem(key);} catch {}
@@ -40,29 +45,32 @@
   const text = value => globalThis.MediaAppI18n?.t(value) || value;
   function close() {root.dataset.navigationOpen='false';toggle.setAttribute('aria-expanded','false');}
   // Keep the keyboard sequence in the same order as the visible header.
-  const secondRow = matchMedia('(max-width: 900px)');
+  const phone = matchMedia('(max-width: 760px), (max-width: 1039px) and (max-height: 500px)');
   function placeNavigation() {
     const top = root.dataset.appNavigation === 'topbar';
     const parent = top ? header : placeholder.parentNode;
-    const before = top ? (secondRow.matches ? null : back) : placeholder.nextSibling;
+    const before = top ? back : placeholder.nextSibling;
     if (nav === before || (nav.parentNode === parent && nav.nextSibling === before)) return;
     const focused = nav.contains(document.activeElement) ? document.activeElement : null;
     parent.insertBefore(nav, before);
     focused?.focus({preventScroll:true});
   }
-  secondRow.addEventListener('change', placeNavigation);
+  phone.addEventListener('change', apply);
   function apply() {
     backLabel.textContent=text('Back to MediaHub');back.title=text('Back to MediaHub');back.setAttribute('aria-label',back.title);
     let hubUrl=null;try{const url=new URL(identity?.hubHomeUrl);if(identity?.managed&&url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/')hubUrl=url.href;}catch{}
     back.hidden=!hubUrl||document.querySelector('#workspace').hidden;if(hubUrl)back.href=hubUrl;else back.removeAttribute('href');
     const override = identity?.managed ? identity.navigationOverride : local;
-    const value = valid(override) ? override : valid(identity?.appearance?.navigation) ? identity.appearance.navigation : 'topbar';
+    const preferred = valid(override) ? override : identity?.appearance?.navigation;
+    const value = phone.matches || !valid(preferred) ? 'topbar' : preferred;
     const changed = root.dataset.appNavigation !== value;
     root.dataset.appNavigation = value;
     select.value = valid(override) ? override : 'follow-hub';
     select.disabled = saving;
     caption.textContent = text('Navigation layout'); toggle.setAttribute('aria-label',text('Open navigation'));
     for (const option of select.options) option.textContent = text(option.dataset.label);
+    note.hidden = !phone.matches;
+    note.textContent = phone.matches ? text('On phones, the menu stays in the header. This choice applies to larger screens.') : '';
     placeNavigation();
     if (changed) close();
   }
