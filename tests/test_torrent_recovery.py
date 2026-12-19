@@ -63,6 +63,7 @@ def test_restart_requires_current_provider_and_network(tmp_path, switch):
     seed.status_snapshot = (time.monotonic(), {"ready": True})
     seed.read_cache["stale"] = object()
     seed.reconcile()
+    assert not seed.startup_pending and "stoppet" in seed.error
     assert not count and not current[0].attrs["State"]["Running"]
     assert seed.status_snapshot is None and not seed.read_cache
     provider.id = "new"
@@ -100,8 +101,10 @@ def test_restart_requires_current_provider_and_network(tmp_path, switch):
 
     seed.execute = execute
     seed.reconcile()
+    assert seed.startup_pending
     assert not seed.status()["ready"]
     seed.reconcile()
+    assert not seed.startup_pending
     assert (
         count == ["started"]
         and seed.status()["ready"]

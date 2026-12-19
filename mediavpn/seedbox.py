@@ -152,6 +152,7 @@ class Seedbox:
         self.error = None
         self.web_gateway = None
         self.port_recovery = None
+        self.startup_pending = False
         self.seed_project = os.environ.get("MEDIAVPN_MEDIASEED_PROJECT", "mediaseed-preview")
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,80}", self.seed_project):
             raise ValueError("Invalid MediaSeed Compose project")
@@ -178,7 +179,8 @@ class Seedbox:
     def observed(self, profile, *, reconcile=False):
         value = self.runtime.status(profile)
         if self.port_recovery is not None and reconcile:
-            self.port_recovery.tick(profile, value)
+            if self.port_recovery.tick(profile, value):
+                self.startup_pending = True
         lease = self.web_gateway.torrent(profile, value) if self.web_gateway else None
         if lease is not None:
             return {**value, "forwardedPort": lease.get("internalPort") if lease.get("ready") else None,
@@ -375,6 +377,7 @@ class Seedbox:
     @trace("supervisor", "torrent_reconcile")
     def reconcile(self):
         with self.lock:
+            self.startup_pending = False
             settings = self.settings()
             if not settings["enabled"]:
                 if self.runtime.enabled:
@@ -387,7 +390,8 @@ class Seedbox:
                     emit(self.runtime, "torrent.blocked", reason="provider_or_forwarded_port_unverified", profile=settings["profileId"],
                          health=observed.get("state"), port=observed.get("forwardedPort"))
                     self.stop(keep_port=True)
-                    self.error = "VPN eller tildelt port er ikke verificeret"
+                    self.error = ("VPN er forbundet. Venter på en bekræftet port." if observed["healthy"]
+                                  else "VPN-forbindelsen kunne ikke bekræftes. Torrentklienten er stoppet.")
                     return
                 vpn = self.runtime.container(settings["profileId"])
                 vpn.reload()
@@ -411,6 +415,7 @@ class Seedbox:
                     self.ensure_startable(child, settings["profileId"], generation, observed["forwardedPort"])
                     emit(self.runtime, "torrent.start_requested", reason="verified_client_stopped", **container_fields(child))
                     child.start()
+                    self.startup_pending = True
                     self.error = "Torrentklienten starter i VPN-netvaerket"
                     return
                 response = self.execute(child, "app/preferences", "GET", {})

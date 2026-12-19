@@ -1,5 +1,11 @@
 # MediaVPN
 
+## 0.2.57 · Stabil forbindelse til MediaSeed
+
+Når Docker fortsat melder Gluetun sund, men den seneste måling er fejlet én gang, kan MediaVPN kontrollere forbindelsen direkte igen. Det kræver en vellykket måling fra samme opstart inden for 90 sekunder og en enkelt fejl under 10 sekunder gammel. Den direkte kontrol har tre sekunders tidsgrænse. En ny fejl, manglende svar eller en genstart blokerer klienten. Alle kontroller af tunnel, offentlig IPv4, netværk, port og klient gælder stadig.
+
+En godkendt kontrol kan bevare klienten og den eksisterende port. Hvis en ny separat port er nødvendig, venter MediaVPN fortsat 75 sekunder på udløb af den gamle tildeling. Efter start af porthjælperen eller torrentklienten venter overvågningen ét sekund før næste gennemgang. Normalt venter den fem. Diagnostikken skelner mellem gamle målinger, fejl ved den direkte kontrol og ændringer under kontrollen.
+
 ## 0.2.56 · Mere plads på mobilen
 
 Forbindelse og Cloudflare deler en enkelt fast bjælke med logo, link til MediaHub, indstillinger og konto. På de mindste skærme vises fanerne med ikoner. Menuvalget på din computer bevares, når du bruger telefonen.

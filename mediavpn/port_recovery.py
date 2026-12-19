@@ -278,3 +278,4 @@ class TorrentPort:
             reason="provider_port_zero",
             profile=profile,
         )
+        return True  # A new worker can report its first lease before the normal tick.

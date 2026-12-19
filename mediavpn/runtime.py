@@ -49,6 +49,57 @@ class Runtime:
             raise HTTPException(409, "Profilen har flere runtime-containere; kontroller installationen")
         return rows[0] if rows else None
 
+    @staticmethod
+    def age(timestamp, now):
+        try:
+            return (now - datetime.fromisoformat(timestamp.replace("Z", "+00:00"))).total_seconds()
+        except (AttributeError, ValueError, TypeError, OverflowError):
+            return float("inf")
+
+    def health_failure(self, container, identifier, status, health):
+        """One isolated failure may be superseded only by a new successful live probe."""
+        if health.get("Status") != "healthy":
+            return "docker_health_not_healthy"
+        entries = health.get("Log") or []
+        now = datetime.now(timezone.utc)
+        sample = entries[-1] if entries else {}
+        age = self.age(sample.get("End"), now)
+        if not 0 <= age < 90:
+            return "health_evidence_missing_or_stale"
+        code = sample.get("ExitCode")
+        if type(code) is int and code == 0:
+            return None
+
+        # Docker checks every 5 s. Only retry a single recent failure after a
+        # success on the same boot. Never run a command read from Docker metadata.
+        started = status.get("StartedAt")
+        previous = entries[-2] if len(entries) >= 2 else {}
+        previous_age = self.age(previous.get("End"), now)
+        check = container.attrs.get("Config", {}).get("Healthcheck", {})
+        if (type(code) is not int or health.get("FailingStreak") != 1
+                or age >= 10 or not age < previous_age < 90
+                or not previous_age <= self.age(started, now) < float("inf")
+                or type(previous.get("ExitCode")) is not int or previous["ExitCode"] != 0
+                or check.get("Test") != ["CMD-SHELL", "/gluetun-entrypoint healthcheck"]):
+            return "health_check_failed"
+        result = container.exec_run(["timeout", "-s", "KILL", "3", "/gluetun-entrypoint", "healthcheck"])
+        if result.exit_code != 0:
+            return "health_recheck_failed"
+        container.reload()
+        current = container.attrs["State"]
+        latest = current.get("Health", {})
+        log = latest.get("Log") or []
+        last = log[-1] if log else {}
+        last_age = self.age(last.get("End"), datetime.now(timezone.utc))
+        if (not current.get("Running") or current.get("StartedAt") != started
+                or latest.get("Status") != "healthy" or not 0 <= last_age < 10
+                or (last.get("ExitCode") != 0 and
+                    (latest.get("FailingStreak") != 1 or last != sample))):
+            return "health_changed_during_recheck"
+        self.diagnostics.record("provider.rechecked", profile=identifier,
+                                reason="isolated_failure_confirmed_healthy", exitCode=code)
+        return None
+
     def status(self, identifier):
         if not self.enabled:
             return {"state": "disabled", "healthy": False, "checkedAt": time.time(), "publicIp": None, "forwardedPort": None}
@@ -62,17 +113,12 @@ class Runtime:
                 container.reload()
                 status = container.attrs.get("State", {})
                 health = status.get("Health", {})
-                entries = health.get("Log", [])
-                recent = False
-                if entries:
-                    try:
-                        timestamp = datetime.fromisoformat(entries[-1]["End"].replace("Z", "+00:00"))
-                        recent = 0 <= (datetime.now(timezone.utc) - timestamp).total_seconds() < 90 and entries[-1].get("ExitCode") == 0
-                    except (KeyError, ValueError, TypeError):
-                        recent = False
                 state = "unverified" if status.get("Running") else "stopped"
-                reason = "provider_stopped" if not status.get("Running") else "docker_health_not_healthy" if health.get("Status") != "healthy" else "health_evidence_stale_or_failed"
-                if status.get("Running") and health.get("Status") == "healthy" and recent:
+                reason = "provider_stopped"
+                if status.get("Running"):
+                    stage = "provider_health_check"
+                    reason = self.health_failure(container, identifier, status, health)
+                if reason is None:
                     stage = "provider_control_api"
                     tunnel = self.control(container, "/v1/vpn/status")
                     address = self.control(container, "/v1/publicip/ip")

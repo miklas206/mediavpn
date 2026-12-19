@@ -216,6 +216,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
             observations = {}
             while not stopping.is_set():
                 wakeup.clear()
+                delay = 5
                 try:
                     failed_profiles = set()
                     with lock, database() as connection:
@@ -248,6 +249,9 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
                             dependent.reconcile()
                             if dependent is seedbox:
                                 seedbox.refresh_snapshot()
+                                # One early follow-up per actual worker/client start.
+                                if seedbox.startup_pending:
+                                    delay = 1
                         except Exception as error:
                             diagnostics.record("supervisor.dependent_error", reason=type(dependent).__name__, **error_fields(error))
                             try:
@@ -274,7 +278,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
                         web.stop()
                     except Exception:
                         pass
-                wakeup.wait(5)
+                wakeup.wait(delay)
         worker = threading.Thread(target=supervise, name="mediavpn-supervisor", daemon=True) if runtime.enabled else None
         if worker:
             worker.start()
@@ -370,7 +374,7 @@ def create_app(data_dir=None, base_url=None, runtime=None, hub_transport=None, s
 
     @app.get("/healthz")
     def health():
-        return {"status": "healthy", "version": "0.2.56"}
+        return {"status": "healthy", "version": "0.2.57"}
 
     @app.get("/api/runtime")
     def runtime_status(session=Depends(authorized)):

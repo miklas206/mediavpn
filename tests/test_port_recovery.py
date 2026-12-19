@@ -110,7 +110,7 @@ def grant(scenario):
     recovery.tick(PROFILE, observed)
     assert containers.row is None and recovery.next_attempt > time.monotonic() + 70
     recovery.next_attempt = 0
-    recovery.tick(PROFILE, observed)
+    assert recovery.tick(PROFILE, observed) is True
     row = containers.row
     assert row and not recovery.report(PROFILE, observed)
     cfg = ports.read(recovery.config)
